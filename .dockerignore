@@ -1,11 +1,30 @@
+# COPY . . puts everything not listed here into the image. A pattern without
+# "**/" only matches in the top folder.
 .git
 .venv
-__pycache__/
-*.pyc
+**/__pycache__/
+**/*.pyc
 .pytest_cache/
 *.egg-info/
-data/
-*.db
-.env
+.claude/
+.superpowers/
 docs/
 tests/fixtures/garmin/
+
+# Health data, credentials and personal settings. SQLite keeps recent rows in
+# -wal/-shm files beside the database.
+data/
+seed/
+**/.garmin_tokens/
+**/garmin_tokens/
+**/.env
+**/.env.*
+**/*.enc
+**/*.db
+**/*.db-*
+**/*.sqlite*
+**/*.sql
+**/*.sql.*
+**/*.zip
+**/fly.toml
+**/fly.secrets

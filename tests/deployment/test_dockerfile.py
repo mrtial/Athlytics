@@ -51,6 +51,45 @@ def test_dockerfile_does_not_start_the_mcp_server_as_the_default_command():
     assert "mcp_server" not in cmd_lines[0]
 
 
+def test_dockerignore_excludes_private_files():
+    # COPY . . puts everything not listed here into the image. Docker matches
+    # a plain "*.enc" in the top folder only, hence the "**/" prefixes.
+    lines = (PROJECT_ROOT / ".dockerignore").read_text().splitlines()
+    for entry in (
+        "seed/", "data/", "docs/", ".claude/", "**/.garmin_tokens/", "**/garmin_tokens/",
+        "**/fly.toml", "**/fly.secrets", "**/.env", "**/.env.*", "**/*.enc", "**/*.zip",
+        # SQLite keeps recent rows in -wal/-shm files beside the database.
+        "**/*.db", "**/*.db-*", "**/*.sqlite*", "**/*.sql", "**/*.sql.*",
+    ):
+        assert entry in lines, f"{entry} is missing from .dockerignore"
+
+
+@pytest.mark.parametrize("path", [
+    "fly.toml", "fly.secrets", ".env", ".env.local", "garmin_tokens/garmin_tokens.json", "x/garmin_credentials.enc",
+    "athlytics.db", "athlytics.db-wal", "backup_20270101.sql",
+])
+def test_gitignore_excludes_private_files(path):
+    result = subprocess.run(["git", "check-ignore", "--no-index", "-q", path], cwd=PROJECT_ROOT)
+    assert result.returncode == 0, f"git would let {path} be committed"
+
+
+def test_gitignore_keeps_the_example_env_file():
+    result = subprocess.run(["git", "check-ignore", "--no-index", "-q", ".env.example"], cwd=PROJECT_ROOT)
+    assert result.returncode == 1
+
+
+def test_ci_fails_when_the_lock_file_is_out_of_date():
+    # --frozen would ignore a pyproject.toml change that never reached uv.lock.
+    workflow = (PROJECT_ROOT / ".github" / "workflows" / "tests.yml").read_text()
+    assert "uv sync --locked" in workflow
+
+
+def test_dockerfile_installs_from_the_lock_file():
+    text = _dockerfile_text()
+    assert "uv sync --frozen" in text
+    assert "pip install --no-cache-dir ." not in text
+
+
 def _docker_daemon_available() -> bool:
     if shutil.which("docker") is None:
         return False

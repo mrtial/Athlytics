@@ -2,22 +2,21 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Install git, which is required by pip to resolve git+https:// dependencies
+# Install git, which is required by uv to resolve git+https:// dependencies
 # (e.g., mi-fitness). Use apt-get with --no-install-recommends to keep the
 # image size minimal.
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 
-# Install the project and every runtime dependency declared in
-# pyproject.toml (cryptography, python-dotenv, garminconnect, fastapi,
-# uvicorn[standard], jinja2, python-multipart, mcp -- assembled across
-# Plans 1/2/4/5; see pyproject.toml, the single source of truth). No
-# separate requirements.txt. This also installs core/app/mcp_server as
-# real site-packages (Task 1's packaging fix makes mcp_server part of
-# that install); the full source tree copied below is a second,
-# belt-and-suspenders way the same three packages are importable from
-# /app regardless of packaging correctness.
+# Install the project and its runtime dependencies at the exact versions in
+# uv.lock, the same ones the tests run against. pyproject.toml declares the
+# allowed ranges; after changing it, run `uv lock`. Installing into /usr/local
+# rather than a virtualenv keeps plain `python -m mcp_server.server` working
+# for `docker exec`. This installs core/app/mcp_server as site-packages; the
+# source tree copied below is a second way to import them from /app.
+COPY --from=ghcr.io/astral-sh/uv:0.11.12 /uv /usr/local/bin/uv
+ENV UV_PROJECT_ENVIRONMENT=/usr/local UV_PYTHON_DOWNLOADS=never
 COPY . .
-RUN pip install --no-cache-dir .
+RUN uv sync --frozen --no-editable --inexact --no-cache
 
 # The FastAPI app (app.main:create_production_app) serves the dashboard
 # here. Its own lifespan hook starts the in-process background sync
