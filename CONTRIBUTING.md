@@ -93,7 +93,7 @@ For a **polled `Provider`**, wiring a new source into the app means touching:
 4. **`app/main.py`** — construct the new `CredentialStore` and set it on
    `app.state`, and pass it through to `perform_sync_pass`.
 5. **`app/data_sources.py`** + **`app/routes/data_sources.py`** — a `connect_*`
-   function that saves credentials and validates them with one real call (see
+   function that validates credentials with one real call, then saves them (see
    `connect_tonal`), plus a route to call it.
 6. **`app/templates/partials/connect_sources.html`** — the connection form/card.
 7. Tests under `tests/providers/` (provider logic, mocking the third-party

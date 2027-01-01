@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, Request
 
+from app.connect_errors import connect_error_context
 from app.dependencies import is_password_protected, require_admin_page
 from app.qr import apple_health_shortcut_qr_svg
 from app.settings import (
@@ -24,7 +25,7 @@ router = APIRouter()
 
 
 @router.get("/connections")
-def connections_page(request: Request, conn=Depends(require_admin_page)):
+def connections_page(request: Request, connect_error: str | None = None, conn=Depends(require_admin_page)):
     templates = request.app.state.templates
     theme = get_theme(conn) or DEFAULT_THEME
     skin = get_skin(conn) or DEFAULT_SKIN
@@ -75,6 +76,7 @@ def connections_page(request: Request, conn=Depends(require_admin_page)):
         request=request,
         name="connections.html",
         context={
+            **connect_error_context(connect_error),
             "authenticated": True,
             "password_protected": is_password_protected(conn),
             "active_page": "connections",

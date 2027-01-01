@@ -64,6 +64,10 @@ def _password_login(email: str, password: str, auth_http: httpx.Client) -> dict[
             "scope": "openid profile email offline_access",
         },
     )
+    if response.status_code == 429:
+        raise RateLimitError(f"Tonal rate limit exceeded: {response.text}")
+    if response.status_code >= 500:
+        response.raise_for_status()
     if response.status_code != 200:
         raise TonalAuthError(f"Tonal login failed: {response.status_code} {response.text}")
     body = response.json()

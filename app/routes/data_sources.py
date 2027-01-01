@@ -6,18 +6,19 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
+from app.connect_errors import ConnectError
 from app.data_sources import (
     SUPPORTED_PROVIDERS,
     connect_garmin,
     connect_tonal,
+    finish_garmin_mfa,
     import_apple_health,
     import_strava_export,
     ingest_apple_health_metrics,
 )
 from app.dependencies import require_admin_api, require_admin_page
 from app.mi_fitness_login import PendingMiFitnessLogin, start_mi_fitness_login
-from core.providers.garmin import GarminAuthError, GarminMfaRequired, complete_garmin_mfa
-from core.providers.tonal_client import TonalAuthError
+from core.providers.garmin import GarminMfaRequired
 
 router = APIRouter()
 
@@ -62,10 +63,14 @@ def connect_data_source(
     request: Request,
     email: str = Form(...),
     password: str = Form(...),
+    page: str = Form("connections"),
     conn=Depends(require_admin_page),
 ):
     if provider not in SUPPORTED_PROVIDERS:
         raise HTTPException(status_code=404, detail=f"unsupported data source provider: {provider!r}")
+
+    # Where to show an error: the page whose form was used.
+    form_page = "/onboarding/connect" if page == "onboarding" else "/connections"
 
     # Each credentials_form provider has its own connect function and its
     # own CredentialStore -- dispatching by provider here (rather than
@@ -79,6 +84,8 @@ def connect_data_source(
     # some other provider's branch and corrupting its credentials, which is
     # exactly the bug the Tonal branch above was added to fix.
     if provider == "garmin":
+        # Starting again replaces any earlier login still waiting for a code.
+        request.app.state.pending_garmin_mfa = None
         credential_store = request.app.state.credential_store
         token_cache_dir = request.app.state.token_cache_dir
         garmin_client_factory = request.app.state.garmin_client_factory
@@ -89,10 +96,18 @@ def connect_data_source(
             # exc.client is a live, partially-authenticated session object --
             # keep it in server memory (this app is single-admin, so app.state
             # is a fine home for it) until the follow-up request with the code.
-            request.app.state.pending_garmin_mfa = {"client": exc.client, "client_state": exc.client_state}
+            # The email and password wait with it, and are saved only once
+            # the code is accepted.
+            request.app.state.pending_garmin_mfa = {
+                "client": exc.client,
+                "client_state": exc.client_state,
+                "email": email,
+                "password": password,
+                "page": form_page,
+            }
             return RedirectResponse(url="/onboarding/connect/mfa", status_code=303)
-        except GarminAuthError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except ConnectError as exc:
+            return RedirectResponse(url=f"{form_page}?connect_error={exc.code}", status_code=303)
     elif provider == "tonal":
         try:
             connect_tonal(
@@ -101,8 +116,8 @@ def connect_data_source(
                 password,
                 tonal_client_factory=request.app.state.tonal_client_factory,
             )
-        except TonalAuthError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except ConnectError as exc:
+            return RedirectResponse(url=f"{form_page}?connect_error={exc.code}", status_code=303)
     else:
         # Unreachable given SUPPORTED_PROVIDERS's current derivation (every
         # credentials_form provider above has its own branch) -- but a hard,
@@ -117,8 +132,11 @@ def connect_data_source(
 @router.post("/api/data-sources/garmin/disconnect")
 def disconnect_garmin(request: Request, conn=Depends(require_admin_page)):
     """Clears saved Garmin credentials so the connect form reappears --
-    already-synced readings are untouched, this only forgets the login."""
+    already-synced readings are untouched, this only forgets the login. The
+    saved session goes too: otherwise the next connect would reuse it without
+    checking the new password, even for a different account."""
     request.app.state.credential_store.clear()
+    (request.app.state.token_cache_dir / "garmin_tokens.json").unlink(missing_ok=True)
     return RedirectResponse(url="/connections", status_code=303)
 
 
@@ -138,19 +156,23 @@ def submit_garmin_mfa(
 ):
     pending = request.app.state.pending_garmin_mfa
     if not pending:
-        raise HTTPException(
-            status_code=400,
-            detail="No pending Garmin MFA challenge. Start over at /onboarding/connect.",
-        )
+        # The server restarted, or the form was sent again after it worked.
+        return RedirectResponse(url="/connections?connect_error=garmin_expired", status_code=303)
 
     try:
-        complete_garmin_mfa(
-            pending["client"], pending["client_state"], mfa_code, request.app.state.token_cache_dir
+        finish_garmin_mfa(
+            request.app.state.credential_store,
+            request.app.state.token_cache_dir,
+            pending["email"],
+            pending["password"],
+            pending["client"],
+            pending["client_state"],
+            mfa_code,
         )
-    except GarminAuthError as exc:
+    except ConnectError as exc:
         # Keep pending state so the user can retry the code without
         # re-entering email/password and restarting the whole login.
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return RedirectResponse(url=f"/onboarding/connect/mfa?connect_error={exc.code}", status_code=303)
 
     request.app.state.pending_garmin_mfa = None
     request.app.state.sync_scheduler.trigger()

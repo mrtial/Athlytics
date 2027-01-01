@@ -5,6 +5,8 @@ onboarding_connect.html and connections.html. Expects in context:
   - providers: list of {id, display_name, connected} (from PROVIDER_REGISTRY)
   - id_prefix: string, unique per including page ("onboarding" / "connections") --
     keeps DOM ids from colliding if this partial is ever on a page twice
+  - error_source: optional provider id whose connection just failed; its
+    panel opens instead of the first one
   - api_token, apple_health_upload_url, apple_health_shortcut_qr,
     apple_health_metrics_url, apple_health_metrics_qr,
     apple_health_metric_types: for the Apple Health Shortcut section
@@ -99,13 +101,14 @@ onboarding_connect.html and connections.html. Expects in context:
 <div class="connect-picker" id="{{ id_prefix }}-connect-picker">
   <div class="connect-picker-list" role="radiogroup" aria-label="Data source">
     {% for provider in providers %}
-    <label class="connect-picker-item{% if loop.first %} is-active{% endif %}" for="{{ id_prefix }}-radio-{{ provider.id }}">
+    {% set is_open = (provider.id == error_source) if error_source else loop.first %}
+    <label class="connect-picker-item{% if is_open %} is-active{% endif %}" for="{{ id_prefix }}-radio-{{ provider.id }}">
       <input
         type="radio"
         id="{{ id_prefix }}-radio-{{ provider.id }}"
         name="{{ id_prefix }}-connect-source"
         value="{{ provider.id }}"
-        {% if loop.first %}checked{% endif %}
+        {% if is_open %}checked{% endif %}
         onchange="selectConnectSource(this, '{{ id_prefix }}')"
       >
       <span class="connect-picker-item-label">
@@ -120,9 +123,10 @@ onboarding_connect.html and connections.html. Expects in context:
 
   <div class="connect-picker-detail">
     {% for provider in providers %}
+    {% set is_open = (provider.id == error_source) if error_source else loop.first %}
 
     {% if provider.id == "garmin" %}
-    <div class="connect-picker-panel{% if loop.first %} is-active{% endif %}" data-source="garmin">
+    <div class="connect-picker-panel{% if is_open %} is-active{% endif %}" data-source="garmin">
       {{ sync_status_block("garmin") }}
       {% if provider.connected %}
       <button type="button" class="btn-primary" id="btn-garmin-sync-now" onclick="triggerGarminSyncNow(event)" style="width: 100%; justify-content: center;">
@@ -131,6 +135,7 @@ onboarding_connect.html and connections.html. Expects in context:
       <p id="garmin-sync-now-status" style="font-size: 0.72rem; color: var(--fg-muted); margin: 0.5rem 0 0; line-height: 1.4; display: none;"></p>
       {% else %}
       <form method="post" action="/api/data-sources/garmin/connect">
+        <input type="hidden" name="page" value="{{ id_prefix }}">
         <div class="form-group">
           <label class="form-label" for="{{ id_prefix }}-garmin-email">Garmin Account Email</label>
           <input class="form-input" type="email" id="{{ id_prefix }}-garmin-email" name="email" placeholder="you@example.com" required>
@@ -156,14 +161,14 @@ onboarding_connect.html and connections.html. Expects in context:
       {% if provider.connected %}
       <div style="margin-top: 1.25rem; border-top: 1px solid var(--border); padding-top: 1rem;">
         <form method="post" action="/api/data-sources/garmin/disconnect" id="{{ id_prefix }}-garmin-disconnect-form">
-          {{ confirm_action(id_prefix ~ "-garmin-disconnect", "Disconnect Garmin", "This removes your saved Garmin email and password. Your already-synced history stays &mdash; you'll need to reconnect to resume syncing new data.", "Confirm Disconnect") }}
+          {{ confirm_action(id_prefix ~ "-garmin-disconnect", "Disconnect Garmin", "This removes your saved Garmin email, password and login session. Your already-synced history stays &mdash; you'll need to reconnect to resume syncing new data.", "Confirm Disconnect") }}
         </form>
       </div>
       {% endif %}
     </div>
 
     {% elif provider.id == "apple_health" %}
-    <div class="connect-picker-panel{% if loop.first %} is-active{% endif %}" data-source="apple_health">
+    <div class="connect-picker-panel{% if is_open %} is-active{% endif %}" data-source="apple_health">
 
       <details {% if not provider.connected %}open{% endif %} style="border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; margin-bottom: 0.75rem;">
         <summary style="cursor: pointer; font-weight: 700; font-size: 0.85rem; color: var(--fg); padding: 0.75rem 1rem; background: var(--surface-secondary);">Upload export file</summary>
@@ -308,7 +313,7 @@ onboarding_connect.html and connections.html. Expects in context:
     </div>
 
     {% elif provider.id == "strava" %}
-    <div class="connect-picker-panel{% if loop.first %} is-active{% endif %}" data-source="strava">
+    <div class="connect-picker-panel{% if is_open %} is-active{% endif %}" data-source="strava">
       {{ sync_status_block("strava") }}
 
       <details {% if not provider.connected %}open{% endif %} style="border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; margin-bottom: 0.75rem;">
@@ -381,7 +386,7 @@ onboarding_connect.html and connections.html. Expects in context:
     </div>
 
     {% elif provider.id == "mi_fitness" %}
-    <div class="connect-picker-panel{% if loop.first %} is-active{% endif %}" data-source="mi_fitness">
+    <div class="connect-picker-panel{% if is_open %} is-active{% endif %}" data-source="mi_fitness">
       {{ sync_status_block("mi_fitness") }}
       <div id="{{ id_prefix }}-mi-fitness" data-mi-fitness-status>
         <p style="font-size: 0.78rem; color: var(--fg-muted); margin: 0 0 0.75rem;">
@@ -396,7 +401,7 @@ onboarding_connect.html and connections.html. Expects in context:
     </div>
 
     {% elif provider.id == "tonal" %}
-    <div class="connect-picker-panel{% if loop.first %} is-active{% endif %}" data-source="tonal">
+    <div class="connect-picker-panel{% if is_open %} is-active{% endif %}" data-source="tonal">
       {{ sync_status_block("tonal") }}
       {% if provider.connected %}
       <button type="button" class="btn-primary" id="btn-tonal-sync-now" onclick="triggerTonalSyncNow(event)" style="width: 100%; justify-content: center;">
@@ -405,6 +410,7 @@ onboarding_connect.html and connections.html. Expects in context:
       <p id="tonal-sync-now-status" style="font-size: 0.72rem; color: var(--fg-muted); margin: 0.5rem 0 0; line-height: 1.4; display: none;"></p>
       {% else %}
       <form method="post" action="/api/data-sources/tonal/connect">
+        <input type="hidden" name="page" value="{{ id_prefix }}">
         <div class="form-group">
           <label class="form-label" for="{{ id_prefix }}-tonal-email">Tonal Account Email</label>
           <input class="form-input" type="email" id="{{ id_prefix }}-tonal-email" name="email" placeholder="you@example.com" required>

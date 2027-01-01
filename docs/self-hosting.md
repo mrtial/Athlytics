@@ -322,9 +322,9 @@ fly ips allocate-v6
 
 ## Garmin refuses the login
 
-Garmin sometimes blocks new logins from servers. You may see "Internal Server Error" when you connect, or a Garmin error on the dashboard. Logging in once at home and uploading the saved session may get around it. You need [uv](https://docs.astral.sh/uv/getting-started/installation/) for this.
+Garmin sometimes blocks new logins from servers. When you connect, Athlytics says that Garmin is refusing logins or that it couldn't log in to Garmin. Logging in once at home and uploading the saved session may get around it. You need [uv](https://docs.astral.sh/uv/getting-started/installation/) for this.
 
-1. On the dashboard, open Connections and choose **Disconnect Garmin**, even though the login failed. Athlytics saved your email and password and would keep retrying, which can make a block last longer. Your synced history stays.
+1. On the dashboard, open Connections. If Garmin is shown as connected, choose **Disconnect Garmin**, because otherwise Athlytics keeps retrying, which can make a block last longer. Your synced history stays.
 2. If Garmin said there were too many attempts, wait a few hours. Then log in from your computer:
 
    ```bash
