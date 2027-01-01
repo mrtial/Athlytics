@@ -17,6 +17,7 @@ from core.providers.tonal_client import TonalClient
 from core.security.credentials import CredentialStore
 from core.storage.db import connect
 
+from app.remote import RemoteConfig, load_remote_config
 from app.sync import BackgroundSyncScheduler, perform_sync_pass
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -53,7 +54,7 @@ def feather_icon(name: str, cls: str = "") -> Markup:
 TEMPLATES.env.globals["feather_icon"] = feather_icon
 
 
-def create_app(data_dir: Path) -> FastAPI:
+def create_app(data_dir: Path, remote: RemoteConfig | None = None) -> FastAPI:
     data_dir = Path(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
 
@@ -132,7 +133,10 @@ def create_app(data_dir: Path) -> FastAPI:
     # tests can inject a stub TonalClient instead of hitting the real Tonal
     # API during connect validation (app.data_sources.connect_tonal).
     app.state.tonal_client_factory = TonalClient
-    app.state.secure_cookies = os.environ.get("ATHLYTICS_SECURE_COOKIES", "false").lower() == "true"
+    app.state.remote = remote
+    app.state.secure_cookies = (
+        remote is not None or os.environ.get("ATHLYTICS_SECURE_COOKIES", "false").lower() == "true"
+    )
 
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 
@@ -184,4 +188,5 @@ def create_production_app() -> FastAPI:
     `./data` directory in whatever cwd happens to be active when pytest
     (or anything else) imports this module.
     """
-    return create_app(data_dir_from_env())
+    data_dir = data_dir_from_env()
+    return create_app(data_dir, remote=load_remote_config(os.environ, data_dir))
