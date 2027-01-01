@@ -1,11 +1,23 @@
+# COPY . . puts everything not listed here into the image. A pattern without
+# "**/" only matches in the top folder.
 .git
 .venv
-__pycache__/
-*.pyc
+**/__pycache__/
+**/*.pyc
 .pytest_cache/
 *.egg-info/
-data/
-*.db
-.env
+.claude/
+.superpowers/
 docs/
 tests/fixtures/garmin/
+
+# Health data, credentials and personal settings
+data/
+seed/
+.garmin_tokens/
+**/.env
+**/*.db
+**/*.enc
+**/*.sql
+fly.toml
+fly.secrets

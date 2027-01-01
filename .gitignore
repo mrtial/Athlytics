@@ -9,3 +9,5 @@ __pycache__/
 .pytest_cache/
 .claude/worktrees
 /seed/
+fly.toml
+fly.secrets

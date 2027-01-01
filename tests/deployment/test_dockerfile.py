@@ -51,6 +51,29 @@ def test_dockerfile_does_not_start_the_mcp_server_as_the_default_command():
     assert "mcp_server" not in cmd_lines[0]
 
 
+def test_dockerignore_excludes_private_files():
+    # COPY . . puts everything not listed here into the image. Docker matches
+    # a plain "*.enc" in the top folder only, hence the "**/" prefixes.
+    lines = (PROJECT_ROOT / ".dockerignore").read_text().splitlines()
+    for entry in (
+        "seed/", "data/", ".garmin_tokens/", "docs/", ".claude/", "fly.toml", "fly.secrets",
+        "**/.env", "**/*.enc", "**/*.sql", "**/*.db",
+    ):
+        assert entry in lines, f"{entry} is missing from .dockerignore"
+
+
+def test_gitignore_excludes_personal_fly_files():
+    lines = (PROJECT_ROOT / ".gitignore").read_text().splitlines()
+    assert "fly.toml" in lines
+    assert "fly.secrets" in lines
+
+
+def test_dockerfile_installs_from_the_lock_file():
+    text = _dockerfile_text()
+    assert "uv sync --frozen" in text
+    assert "pip install --no-cache-dir ." not in text
+
+
 def _docker_daemon_available() -> bool:
     if shutil.which("docker") is None:
         return False
