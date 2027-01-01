@@ -837,3 +837,38 @@ def test_next_provider_still_runs_when_the_failure_cannot_be_recorded(garmin_and
     conn = connect(db_path)
     assert get_sync_status(conn, "tonal")["last_run_at"] is not None
     conn.close()
+
+
+def test_sync_pass_holds_each_provider_lock_only_while_that_provider_runs(garmin_and_tonal, tmp_path, monkeypatch):
+    from core.scheduler.locks import ProviderBusyError, provider_lock
+
+    db_path, garmin_store, tonal_store = garmin_and_tonal
+    seen = {}
+
+    def _is_free(source):
+        try:
+            with provider_lock(source, timeout=0.01):
+                return True
+        except ProviderBusyError:
+            return False
+
+    class _Garmin(_StubTonalProvider):
+        name = "garmin"
+
+        def __init__(self, *args, **kwargs):  # a login can renew the saved session
+            seen["during garmin"] = (_is_free("garmin"), _is_free("tonal"))
+
+        def sync_activity_hydration(self, *args):
+            return "0"
+
+    class _Tonal(_StubTonalProvider):
+        def __init__(self, *args, **kwargs):
+            seen["during tonal"] = (_is_free("garmin"), _is_free("tonal"))
+
+    monkeypatch.setattr("app.sync.GarminProvider", _Garmin)
+    monkeypatch.setattr("app.sync.TonalProvider", _Tonal)
+
+    perform_sync_pass(db_path, garmin_store, tmp_path / "garmin_tokens", tonal_credential_store=tonal_store)
+
+    assert seen == {"during garmin": (False, True), "during tonal": (True, False)}
+    assert _is_free("garmin") and _is_free("tonal")
