@@ -1,6 +1,6 @@
 # Self-Hosting Guide (Fly.io)
 
-For looking after an Athlytics install on Fly.io. If you haven't set one up yet, start with [Option B in the README](../README.md#option-b-host-it-yourself-on-flyio).
+For looking after an Athlytics install on Fly.io. If you haven't set one up yet, start with [Host Athlytics on Fly.io](deploy-to-fly.md).
 
 Run every command inside your `Athlytics` folder, where your `fly.toml` is. Replace `your-app-name` with your app's name. On Windows, use [WSL](https://learn.microsoft.com/windows/wsl/install).
 
@@ -95,7 +95,7 @@ Once you're sure everything is there, delete the old volume with `fly volumes de
 
 ## Check your costs
 
-The setup in the README is expected to use about **$3.84 a month**: $3.69 for the machine and $0.15 for 1 GB of storage (January 2027 prices). Fly's Free plan covers up to $5. Above that, Fly bills the whole month.
+The setup in [the nine steps](deploy-to-fly.md) is expected to use about **$3.84 a month**: $3.69 for the machine and $0.15 for 1 GB of storage (January 2027 prices). Fly's Free plan covers up to $5. Above that, Fly bills the whole month.
 
 - **Your usage so far:** open Billing in the [Fly dashboard](https://fly.io/dashboard). Set a spend alert there too. An alert emails you but doesn't stop the spending.
 - **You should have one machine:**
@@ -132,7 +132,7 @@ Do this if the key may have leaked. The old key stops working straight away.
    ```bash
    rm fly.secrets
    ```
-3. In [Claude's connector settings](https://claude.ai/customize/connectors), remove Athlytics and add it again with the new key, as in [step 8 in the README](../README.md#step-8-connect-claude).
+3. In [Claude's connector settings](https://claude.ai/customize/connectors), remove Athlytics and add it again with the new key, as in [step 8 of the setup](deploy-to-fly.md#step-8-connect-claude).
 
 The Apple Health Shortcut uses its own token, which still works. If that leaked too, choose **Regenerate Token** on the Connections page.
 
@@ -184,7 +184,7 @@ This moves the data and wearable logins from Athlytics in Docker on your compute
 
 **Never run both copies at once.** Each would renew your Garmin session separately and could log the other out, and their data would drift apart.
 
-1. **Set up Fly.** Follow [steps 1 to 5 in the README](../README.md#option-b-host-it-yourself-on-flyio), then come back here. In step 2, run `git pull` in the `Athlytics` folder you already have instead of cloning it again. **Don't deploy yet**, because Fly won't overwrite a database the app has already created.
+1. **Set up Fly.** Follow [steps 1 to 5 of the setup](deploy-to-fly.md), then come back here. In step 2, run `git pull` in the `Athlytics` folder you already have instead of cloning it again. **Don't deploy yet**, because Fly won't overwrite a database the app has already created.
 2. **Stop the copy on your computer:**
 
    ```bash
@@ -256,7 +256,7 @@ This moves the data and wearable logins from Athlytics in Docker on your compute
    ```bash
    fly ips allocate-v6
    ```
-9. **Carry on from [step 6 in the README](../README.md#step-6-put-it-online).** Log in with the new username and password, even if you didn't have a password before.
+9. **Carry on from [step 6 of the setup](deploy-to-fly.md#step-6-put-it-online).** Log in with the new username and password, even if you didn't have a password before.
 10. **Check your data.** Your history should be on the dashboard, and the Connections page should show your sources as connected. Choose **Sync Now** and check that each one finishes.
 11. **Update your iPhone Shortcut,** if you use one for Apple Health. Change its address to `https://your-app-name.fly.dev` and keep the same token. Until you do, it keeps sending data to the stopped copy.
 12. **Tidy up.** When you're happy, delete the `athlytics-move` folder. It contains your health data and the means to unlock your wearable logins. Keep the stopped Docker copy for a while as a fallback.

@@ -1,4 +1,4 @@
-# Example settings for hosting Athlytics on Fly.io. Follow the steps in README.md.
+# Example settings for hosting Athlytics on Fly.io. Follow the steps in docs/deploy-to-fly.md.
 # Copy this file to fly.toml in the project folder, then change the two lines
 # marked CHANGE. Git ignores fly.toml, so your settings stay on your computer.
 #

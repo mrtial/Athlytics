@@ -48,7 +48,7 @@ flowchart LR
 ## ⚙️ Setting Up Your AI Client
 
 > [!NOTE]
-> The `docker exec` setups below are for Athlytics running on the same computer as your AI client. If you host it on Fly.io, add it to Claude as a custom connector instead: see [step 8 in the README](../README.md#step-8-connect-claude) and the [self-hosting guide](self-hosting.md).
+> The `docker exec` setups below are for Athlytics running on the same computer as your AI client. If you host it on Fly.io, add it to Claude as a custom connector instead: see [step 8 of the Fly.io setup](deploy-to-fly.md#step-8-connect-claude) and the [self-hosting guide](self-hosting.md).
 
 ### Claude Desktop
 

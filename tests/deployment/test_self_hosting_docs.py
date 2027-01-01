@@ -11,6 +11,7 @@ import app.remote as remote
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 README = ROOT / "README.md"
+SETUP = ROOT / "docs" / "deploy-to-fly.md"
 GUIDE = ROOT / "docs" / "self-hosting.md"
 FLY_EXAMPLE = ROOT / "deploy" / "fly" / "fly.example.toml"
 DOCS = [README, GUIDE, ROOT / "CONTRIBUTING.md", *sorted((ROOT / "docs").glob("*.md"))]
@@ -61,8 +62,17 @@ def test_readme_offers_both_ways_to_run_it():
     assert [h for h in headings if h in wanted] == wanted
 
 
-def test_readme_has_nine_hosting_steps_in_order():
-    steps = re.findall(r"^#### Step (\d+)\b", README.read_text(), re.MULTILINE)
+def test_readme_sends_hosting_readers_to_the_setup_guide():
+    option_b = _section(README, "### Option B: Host it yourself on Fly.io")
+    assert "](docs/deploy-to-fly.md)" in option_b
+    # What to know before choosing it, without opening the guide.
+    assert "on the internet" in option_b and "$5" in option_b and "payment card" in option_b
+    # The steps live in one place, so they can't drift apart.
+    assert not [c for c in _commands(README.read_text()) if c.startswith("fly ")]
+
+
+def test_setup_guide_has_nine_steps_in_order():
+    steps = re.findall(r"^## Step (\d+)\b", SETUP.read_text(), re.MULTILINE)
     assert steps == [str(n) for n in range(1, 10)]
 
 
@@ -79,21 +89,21 @@ def test_readme_has_nine_hosting_steps_in_order():
     "https://your-app-name.fly.dev/healthz",
     "https://your-app-name.fly.dev/mcp",
     "$5",
-    "docs/self-hosting.md",
+    "self-hosting.md",
 ])
-def test_readme_walkthrough_includes(text):
-    assert text in README.read_text()
+def test_setup_guide_includes(text):
+    assert text in SETUP.read_text()
 
 
-def test_readme_commands_match_the_fly_example(fly):
-    text = README.read_text()
+def test_setup_commands_match_the_fly_example(fly):
+    text = SETUP.read_text()
     assert fly["app"] == "your-app-name"
     assert f"fly volumes create {fly['mounts']['source']} --region {fly['primary_region']}" in text
     assert f"--snapshot-retention {fly['mounts']['snapshot_retention']}" in text
 
 
-def test_readme_sets_exactly_the_secrets_the_app_reads():
-    section = README.read_text().split("#### Step 5")[1].split("#### Step 6")[0]
+def test_setup_guide_sets_exactly_the_secrets_the_app_reads():
+    section = _section(SETUP, "## Step 5")
     assert set(re.findall(r"ATHLYTICS_\w+", section)) == SECRET_NAMES
 
 
@@ -117,6 +127,15 @@ def test_relative_links_point_to_real_files(doc):
     assert missing == []
 
 
+@pytest.mark.parametrize("path", [
+    "docs/development.md", "docs/self-hosting.md", "skills/athlytics-setup/SKILL.md", "deploy/fly/fly.example.toml",
+])
+def test_hosting_mentions_point_to_the_setup_guide(path):
+    text = (ROOT / path).read_text()
+    assert "deploy-to-fly.md" in text
+    assert "in the README" not in text and "Option B in `README.md`" not in text and "steps in README.md" not in text
+
+
 @pytest.mark.parametrize("path", ["docs/ai-coach.md", "docs/training-plans.md", "skills/athlytics-setup/SKILL.md"])
 def test_local_setup_docs_point_to_hosting(path):
     assert "self-hosting.md" in (ROOT / path).read_text()
@@ -137,10 +156,14 @@ def _anchors(path):
     return {re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-") for heading in headings}
 
 
-@pytest.mark.parametrize("doc", [README, GUIDE], ids=lambda path: path.name)
-def test_hosting_links_point_to_real_headings(doc):
+@pytest.mark.parametrize("doc", DOCS, ids=lambda path: path.name)
+def test_links_point_to_real_headings(doc):
     links = re.findall(r"\]\((?!https?://)([^)#\s]*)#([^)\s]+)\)", doc.read_text())
-    assert links
+    if doc not in (README, SETUP, GUIDE):
+        # The older guides' own contents lists are not covered here.
+        links = [(file, anchor) for file, anchor in links if file]
+    else:
+        assert links
     missing = [(file, anchor) for file, anchor in links if anchor not in _anchors(doc.parent / file if file else doc)]
     assert missing == []
 
@@ -149,7 +172,7 @@ def _commands(text):
     return [line.strip() for block in re.findall(r"```bash\n(.*?)```", text, re.DOTALL) for line in block.splitlines()]
 
 
-@pytest.mark.parametrize("doc", [README, GUIDE], ids=lambda path: path.name)
+@pytest.mark.parametrize("doc", [SETUP, GUIDE], ids=lambda path: path.name)
 def test_every_deploy_keeps_to_one_machine(doc):
     deploys = [c for c in _commands(doc.read_text()) if c.startswith("fly deploy")]
     assert deploys and set(deploys) == {"fly deploy --ha=false"}
@@ -170,7 +193,7 @@ def _section(doc, heading):
     return re.split(rf"\n#{{1,{len(level)}}} ", doc.read_text().split(heading)[1])[0]
 
 
-LOGIN_STEPS = [(README, "#### Step 5"), (GUIDE, "## Change or reset your password")]
+LOGIN_STEPS = [(SETUP, "## Step 5"), (GUIDE, "## Change or reset your password")]
 
 
 @pytest.mark.parametrize("doc,heading", LOGIN_STEPS, ids=["first-login", "change-login"])
@@ -184,7 +207,7 @@ def test_readers_choose_their_own_login(doc, heading, tmp_path):
     values = dict(line.split("=", 1) for line in made.read_text().splitlines())
     # Left blank on purpose: a login printed in public docs would get used.
     assert values[remote.USERNAME_VAR] == values[remote.PASSWORD_VAR] == ""
-    if doc == README:
+    if doc == SETUP:
         assert re.fullmatch(r"[0-9a-f]{64}", values[remote.API_KEY_VAR])
     else:
         assert remote.API_KEY_VAR not in values
@@ -224,12 +247,12 @@ def test_moving_an_install_adds_a_public_address_before_deploying():
 
 
 def test_paid_addresses_are_never_suggested():
-    commands = _commands(README.read_text()) + _commands(GUIDE.read_text())
+    commands = _commands(SETUP.read_text()) + _commands(GUIDE.read_text())
     assert {c for c in commands if "allocate-v4" in c} == {"fly ips allocate-v4 --shared"}
 
 
-def test_readme_says_what_to_do_when_the_address_does_not_open():
-    assert "docs/self-hosting.md#the-address-doesnt-open" in _section(README, "#### Step 6")
+def test_setup_guide_says_what_to_do_when_the_address_does_not_open():
+    assert "self-hosting.md#the-address-doesnt-open" in _section(SETUP, "## Step 6")
     assert "fly ips list" in _commands(_section(GUIDE, "## The address doesn't open"))
 
 
@@ -252,7 +275,7 @@ def test_garmin_rescue_disconnects_before_reconnecting():
     assert section.index("Disconnect Garmin") < section.index("login_garmin.py") < section.index("fly ssh sftp put")
 
 
-@pytest.mark.parametrize("doc", [README, GUIDE], ids=lambda path: path.name)
+@pytest.mark.parametrize("doc", [SETUP, GUIDE], ids=lambda path: path.name)
 def test_docs_describe_the_garmin_errors_the_app_shows(doc):
     from app.connect_errors import CONNECT_ERRORS
 
