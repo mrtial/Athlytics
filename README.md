@@ -131,31 +131,49 @@ fly volumes create athlytics_data --region iad --size 1 --snapshot-retention 14 
 
 **You should see:** the details of a 1 GB volume in region `iad`. Fly backs it up daily and keeps each backup for 14 days.
 
-#### Step 5: Create your key and password
+#### Step 5: Choose your login and create your key
 
-This creates a file with a random key, the username `athlete`, and a random password:
+You'll log in to the dashboard with a username and password you choose here. Claude uses a separate key, which this creates for you.
 
-```bash
-(umask 077 && printf 'ATHLYTICS_MCP_API_KEY=%s\nATHLYTICS_ADMIN_USERNAME=athlete\nATHLYTICS_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 12)" > fly.secrets)
-```
+1. Create a file for all three:
 
-Show the file, and **save all three values in your password manager**. You'll need them in steps 7 and 8, and Fly won't show them to you again:
+   ```bash
+   (umask 077 && printf 'ATHLYTICS_ADMIN_USERNAME=\nATHLYTICS_ADMIN_PASSWORD=\nATHLYTICS_MCP_API_KEY=%s\n' "$(openssl rand -hex 32)" > fly.secrets)
+   ```
+2. Open it. On a Mac:
 
-```bash
-cat fly.secrets
-```
+   ```bash
+   open -e fly.secrets
+   ```
 
-Send them to Fly, then delete the file:
+   On Linux or WSL:
 
-```bash
-fly secrets import --stage < fly.secrets
-```
+   ```bash
+   nano fly.secrets
+   ```
+3. Fill in the first two lines. Type straight after each `=`, with no spaces:
+   - **`ATHLYTICS_ADMIN_USERNAME=`** Any name you like.
+   - **`ATHLYTICS_ADMIN_PASSWORD=`** A password you'll remember, with at least 12 characters. Four or more random words joined by dashes are easy to remember and hard to guess. Use only letters, numbers and dashes, and don't reuse a password from another site, because your dashboard is on the internet.
+4. Leave the `ATHLYTICS_MCP_API_KEY=` line as it is, and **copy the key into your password manager**. You'll need it in step 8, and nobody has to remember it. Then save the file and close it. In `nano`, that's Ctrl+O, Enter, then Ctrl+X.
+5. Check the file. This doesn't show your password:
 
-```bash
-rm fly.secrets
-```
+   ```bash
+   awk -F= '/USERNAME/{print ($2 != "" ? "username: ok" : "username: blank")} /PASSWORD/{print ($2 ~ /^[A-Za-z0-9-]+$/ && length($2) >= 12 ? "password: ok" : "password: too short, or has a space or symbol")}' fly.secrets
+   ```
 
-**You should see:** a message that the secrets are staged. They take effect in the next step.
+   If either line isn't `ok`, open the file, fix it and save it again. Athlytics won't start with a password that's too short.
+6. Send all three to Fly:
+
+   ```bash
+   fly secrets import --stage < fly.secrets
+   ```
+7. Delete the file:
+
+   ```bash
+   rm fly.secrets
+   ```
+
+**You should see:** a message that the secrets are staged. They take effect in the next step. To change your login later, see [Change or reset your password](docs/self-hosting.md#change-or-reset-your-password).
 
 #### Step 6: Put it online
 
@@ -165,7 +183,7 @@ fly deploy --ha=false
 
 The first time takes a few minutes. `--ha=false` matters: without it, Fly may create a second machine, which costs extra and can't share your database.
 
-**You should see:** the deploy finish without errors, and `https://your-app-name.fly.dev/healthz` show `{"status":"ok"}` in your browser. If it doesn't, see [The app won't start](docs/self-hosting.md#the-app-wont-start).
+**You should see:** the deploy finish without errors, and `https://your-app-name.fly.dev/healthz` show `{"status":"ok"}` in your browser. If the deploy fails, see [The app won't start](docs/self-hosting.md#the-app-wont-start). If your browser can't find the address, see [The address doesn't open](docs/self-hosting.md#the-address-doesnt-open).
 
 #### Step 7: Open the dashboard
 

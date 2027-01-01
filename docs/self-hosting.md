@@ -12,6 +12,7 @@ Run every command inside your `Athlytics` folder, where your `fly.toml` is. Repl
 - [Change or reset your password](#change-or-reset-your-password)
 - [Move an existing install](#move-an-existing-install)
 - [The app won't start](#the-app-wont-start)
+- [The address doesn't open](#the-address-doesnt-open)
 - [Claude can't connect](#claude-cant-connect)
 - [Garmin refuses the login](#garmin-refuses-the-login)
 - [What's protected and what isn't](#whats-protected-and-what-isnt)
@@ -139,16 +140,31 @@ The Apple Health Shortcut uses its own token, which still works. If that leaked 
 
 This also works if you've forgotten the old one. It logs out every browser. It doesn't affect Claude or the Apple Health Shortcut, which have their own keys.
 
-1. Create a new password and save it in your password manager:
+1. Create a file for your new login:
 
    ```bash
-   (umask 077 && printf 'ATHLYTICS_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 12)" > fly.secrets)
+   (umask 077 && printf 'ATHLYTICS_ADMIN_USERNAME=\nATHLYTICS_ADMIN_PASSWORD=\n' > fly.secrets)
    ```
+2. Open it. On a Mac:
 
    ```bash
-   cat fly.secrets
+   open -e fly.secrets
    ```
-2. Send it to Fly, which restarts the app, then delete the file:
+
+   On Linux or WSL:
+
+   ```bash
+   nano fly.secrets
+   ```
+3. Type your username after `ATHLYTICS_ADMIN_USERNAME=` and your new password after `ATHLYTICS_ADMIN_PASSWORD=`, with no spaces. Fill in both, even if only one is changing. The password needs at least 12 characters. Four or more random words joined by dashes are easy to remember and hard to guess. Use only letters, numbers and dashes. Then save the file and close it. In `nano`, that's Ctrl+O, Enter, then Ctrl+X.
+4. Check the file. This doesn't show your password:
+
+   ```bash
+   awk -F= '/USERNAME/{print ($2 != "" ? "username: ok" : "username: blank")} /PASSWORD/{print ($2 ~ /^[A-Za-z0-9-]+$/ && length($2) >= 12 ? "password: ok" : "password: too short, or has a space or symbol")}' fly.secrets
+   ```
+
+   If either line isn't `ok`, open the file, fix it and save it again. Athlytics won't start with a password that's too short.
+5. Send it to Fly, which restarts the app. Delete the file once that has worked:
 
    ```bash
    fly secrets import < fly.secrets
@@ -158,7 +174,7 @@ This also works if you've forgotten the old one. It logs out every browser. It d
    rm fly.secrets
    ```
 
-To choose your own password, edit `fly.secrets` before step 2. Use at least 12 letters, numbers and dashes. To change the username, add a line starting with `ATHLYTICS_ADMIN_USERNAME=`.
+**Site offline after this?** The new login was refused. Fix it with the steps above, then [deploy again](#the-app-wont-start), because Fly doesn't restart an app that has stopped.
 
 **Locked out?** After 10 wrong passwords, nobody can log in for 15 minutes. Browsers that are already logged in keep working, and so does Claude.
 
@@ -231,10 +247,19 @@ This moves the data and wearable logins from Athlytics in Docker on your compute
    ```bash
    fly machine destroy --force MACHINE_ID
    ```
-8. **Carry on from [step 6 in the README](../README.md#step-6-put-it-online).** Log in with the new username and password, even if you didn't have a password before.
-9. **Check your data.** Your history should be on the dashboard, and the Connections page should show your sources as connected. Choose **Sync Now** and check that each one finishes.
-10. **Update your iPhone Shortcut,** if you use one for Apple Health. Change its address to `https://your-app-name.fly.dev` and keep the same token. Until you do, it keeps sending data to the stopped copy.
-11. **Tidy up.** When you're happy, delete the `athlytics-move` folder. It contains your health data and the means to unlock your wearable logins. Keep the stopped Docker copy for a while as a fallback.
+8. **Give it a public address.** Fly normally does this on an app's first deploy, but may not after a temporary machine has been used. Both of these are free:
+
+   ```bash
+   fly ips allocate-v4 --shared
+   ```
+
+   ```bash
+   fly ips allocate-v6
+   ```
+9. **Carry on from [step 6 in the README](../README.md#step-6-put-it-online).** Log in with the new username and password, even if you didn't have a password before.
+10. **Check your data.** Your history should be on the dashboard, and the Connections page should show your sources as connected. Choose **Sync Now** and check that each one finishes.
+11. **Update your iPhone Shortcut,** if you use one for Apple Health. Change its address to `https://your-app-name.fly.dev` and keep the same token. Until you do, it keeps sending data to the stopped copy.
+12. **Tidy up.** When you're happy, delete the `athlytics-move` folder. It contains your health data and the means to unlock your wearable logins. Keep the stopped Docker copy for a while as a fallback.
 
 If your AI assistant on this computer was using `docker exec`, remove that entry and use the new connector.
 
@@ -267,6 +292,26 @@ To see which secrets are set, without their values, run `fly secrets list`.
 ```bash
 fly deploy --ha=false
 ```
+
+## The address doesn't open
+
+If the deploy worked but your browser says it can't find the site, check whether the app has a public address:
+
+```bash
+fly ips list
+```
+
+**If the list is empty,** add the two free addresses:
+
+```bash
+fly ips allocate-v4 --shared
+```
+
+```bash
+fly ips allocate-v6
+```
+
+**If it lists addresses,** wait about ten minutes. If you opened the site before it had an address, your computer or router can remember that it didn't exist. A phone on mobile data usually finds it sooner.
 
 ## Claude can't connect
 
