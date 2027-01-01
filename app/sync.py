@@ -1,9 +1,10 @@
 import logging
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 
 from garminconnect import Garmin
 
@@ -104,6 +105,27 @@ def _run_provider_sync(
     record_metric_statuses(conn, source, results)
 
 
+@contextmanager
+def _isolated_sync(db_path: Path, source: str) -> Iterator[sqlite3.Connection]:
+    """Opens a connection for one provider's turn in a sync pass. An
+    unexpected failure (a rate limit, a network error, a bug) is logged and
+    recorded against that provider instead of escaping, so the providers
+    after it still sync. Only the exception's type is stored: the dashboard
+    shows this text, and the message may contain account details."""
+    conn = connect(db_path)
+    try:
+        yield conn
+    except Exception as exc:
+        logger.exception("%s sync failed", source)
+        try:
+            conn.rollback()
+            record_sync_run(conn, source, auth_error=f"Sync failed ({type(exc).__name__}). See the server log.")
+        except sqlite3.Error:  # e.g. the database is locked, which may be what failed above
+            logger.exception("could not record the %s sync failure", source)
+    finally:
+        conn.close()
+
+
 def perform_sync_pass(
     db_path: Path,
     credential_store: CredentialStore,
@@ -123,8 +145,7 @@ def perform_sync_pass(
     if credential_store.load() is not None:
         if on_source_start:
             on_source_start("garmin")
-        conn = connect(db_path)
-        try:
+        with _isolated_sync(db_path, "garmin") as conn:
             try:
                 provider = GarminProvider(credential_store, token_cache_dir, garmin_client_factory=garmin_client_factory)
             except GarminAuthError as exc:
@@ -149,14 +170,11 @@ def perform_sync_pass(
                     conn, "garmin",
                     {"garmin_sleep_detail": hydration_status, "garmin_activity_laps": activity_hydration_status},
                 )
-        finally:
-            conn.close()
 
     if strava_credential_store is not None and strava_credential_store.load() is not None:
         if on_source_start:
             on_source_start("strava")
-        conn = connect(db_path)
-        try:
+        with _isolated_sync(db_path, "strava") as conn:
             http_client = strava_http_client_factory() if strava_http_client_factory else None
             try:
                 provider = StravaProvider(strava_credential_store, http_client=http_client)
@@ -167,14 +185,11 @@ def perform_sync_pass(
                     conn, "strava", provider, backfill_start, end, SYNC_CHUNK_DAYS, SYNC_PACE_SECONDS, force_full_backfill,
                     on_metric_progress=(lambda completed, total: on_metric_progress("strava", completed, total)) if on_metric_progress else None,
                 )
-        finally:
-            conn.close()
 
     if mi_fitness_credential_store is not None and mi_fitness_credential_store.load() is not None:
         if on_source_start:
             on_source_start("mi_fitness")
-        conn = connect(db_path)
-        try:
+        with _isolated_sync(db_path, "mi_fitness") as conn:
             try:
                 provider = MiFitnessProvider(mi_fitness_credential_store)
             except MiFitnessAuthError as exc:
@@ -184,14 +199,11 @@ def perform_sync_pass(
                     conn, "mi_fitness", provider, backfill_start, end, SYNC_CHUNK_DAYS, SYNC_PACE_SECONDS, force_full_backfill,
                     on_metric_progress=(lambda completed, total: on_metric_progress("mi_fitness", completed, total)) if on_metric_progress else None,
                 )
-        finally:
-            conn.close()
 
     if tonal_credential_store is not None and tonal_credential_store.load() is not None:
         if on_source_start:
             on_source_start("tonal")
-        conn = connect(db_path)
-        try:
+        with _isolated_sync(db_path, "tonal") as conn:
             try:
                 provider = TonalProvider(tonal_credential_store)
             except TonalAuthError as exc:
@@ -210,8 +222,6 @@ def perform_sync_pass(
                 # values on a previous background sync pass.
                 hydration_status = provider.sync_hydration(conn, backfill_start, end, force_full_backfill)
                 record_metric_statuses(conn, "tonal", {"tonal_strength_sets": hydration_status})
-        finally:
-            conn.close()
 
 
 class BackgroundSyncScheduler:

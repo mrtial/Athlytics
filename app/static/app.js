@@ -36,6 +36,8 @@ const ICONS = {
   chevronUp: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-chevron-up"><polyline points="18 15 12 9 6 15"></polyline></svg>',
 };
 
+const SYNC_BUTTON = `<button type='button' class='btn-nav-sync' onclick='triggerManualSync(event)' id='btn-sync-trigger' style='font-size: 0.76rem; padding: 0.35rem 0.85rem;'>${ICONS.zap} Sync</button>`;
+
 async function refreshSyncStatus() {
   const el = document.getElementById("sync-status");
   if (!el) return;
@@ -64,8 +66,9 @@ async function refreshSyncStatus() {
       parts.push("<a href='/connections' class='btn-toggle-sync' style='text-decoration:none; color:var(--accent-blue); font-weight:700;'>Connect</a>");
     } else if (errorEntries.length > 0) {
       parts.push("<span class='pulse-dot error'></span>");
-      parts.push(`<div class='sync-pill-text' style='color:var(--danger);'><strong>${errorEntries.length} source${errorEntries.length === 1 ? '' : 's'} need attention</strong><span class='sync-pill-time'>${ICONS.bell}${escapeHtml(todayStr)}</span></div>`);
-      parts.push("<a href='/connections' class='btn-toggle-sync' style='text-decoration:none; color:var(--danger); font-weight:700;'>Reconnect</a>");
+      parts.push(`<div class='sync-pill-text' style='color:var(--danger);'><strong>${errorEntries.length} ${errorEntries.length === 1 ? 'needs' : 'need'} attention</strong><span class='sync-pill-time'>${ICONS.bell}${escapeHtml(todayStr)}</span></div>`);
+      parts.push("<a href='/connections' class='btn-toggle-sync' style='text-decoration:none; color:var(--danger); font-weight:700;'>Review</a>");
+      parts.push(SYNC_BUTTON);
     } else {
       parts.push("<span class='pulse-dot'></span>");
       const lastRunTimes = connectedEntries.map(([, s]) => s.last_run_at).filter(Boolean).sort();
@@ -76,9 +79,7 @@ async function refreshSyncStatus() {
 
       const chevron = syncDetailsVisible ? ICONS.chevronUp : ICONS.chevronDown;
       parts.push(`<button type='button' class='btn-toggle-sync' onclick='toggleSyncDetails(event)' id='btn-sync-toggle'>Details ${chevron}</button>`);
-      parts.push("<button type='button' class='btn-nav-sync' onclick='triggerManualSync(event)' id='btn-sync-trigger' style='font-size: 0.76rem; padding: 0.35rem 0.85rem;'>");
-      parts.push(`${ICONS.zap} Sync`);
-      parts.push("</button>");
+      parts.push(SYNC_BUTTON);
     }
 
     parts.push("</div>");
