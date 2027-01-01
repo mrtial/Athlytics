@@ -1,6 +1,6 @@
 import os
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from functools import lru_cache
 from pathlib import Path
 
@@ -109,13 +109,23 @@ def create_app(data_dir: Path, remote: RemoteConfig | None = None) -> FastAPI:
 
     scheduler = BackgroundSyncScheduler(sync_fn)
 
+    mcp_route, mcp_lifetime = None, nullcontext
+    if remote is not None:
+        from app.mcp_http import build_mcp_route
+
+        mcp_route, mcp_sessions = build_mcp_route(remote.mcp_api_key)
+        mcp_lifetime = mcp_sessions.run
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.sync_scheduler.start()
-        yield
+        async with mcp_lifetime():
+            yield
         app.state.sync_scheduler.stop()
 
     app = FastAPI(lifespan=lifespan)
+    if mcp_route is not None:
+        app.router.routes.append(mcp_route)
     app.state.data_dir = data_dir
     app.state.db_path = db_path
     app.state.credential_store = credential_store

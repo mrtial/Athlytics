@@ -18,6 +18,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from app.db import ensure_app_schema
+from app.remote import PUBLIC_URL_VAR
 from core.analytics import Anomaly, Trend, detect_anomalies_for_metrics, get_trend as analytics_get_trend
 from core.scheduler.locks import ProviderBusyError, provider_lock
 from core.storage import repository
@@ -77,6 +78,17 @@ def _uses_provider(source: str):
         return wrapper
 
     return decorate
+
+
+def _refuse_remote_full_history(force_full_history: bool) -> None:
+    """A full history sync can run for an hour, and Claude stops waiting long
+    before that. The dashboard runs the same sync in the background."""
+    public_url = os.environ.get(PUBLIC_URL_VAR, "").strip().rstrip("/")
+    if force_full_history and public_url:
+        raise ToolError(
+            f"Full history syncs take too long to run from here. Use the Full History Sync button at "
+            f"{public_url}/connections instead. It runs in the background."
+        )
 
 
 @contextmanager
@@ -615,6 +627,7 @@ def sync_garmin_data(days: int = 30, force_full_history: bool = False) -> dict[s
     hydration entirely and leave its checkpoint untouched, so the next
     incremental sync resumes it correctly.
     """
+    _refuse_remote_full_history(force_full_history)
     data_dir = _db_path().parent
     secret_key_path = data_dir / ".env"
     credentials_path = data_dir / "garmin_credentials.enc"
@@ -802,6 +815,7 @@ def sync_strava_data(days: int = 30, force_full_history: bool = False) -> dict[s
     force_full_history=True to ignore checkpoints and refetch each metric_type's
     entire history from `days` ago through today.
     """
+    _refuse_remote_full_history(force_full_history)
     data_dir = _db_path().parent
     secret_key_path = data_dir / ".env"
     credentials_path = data_dir / "strava_credentials.enc"
@@ -840,6 +854,7 @@ def sync_mi_fitness_data(days: int = 30, force_full_history: bool = False) -> di
     force_full_history=True to ignore checkpoints and refetch each metric_type's
     entire history from `days` ago through today.
     """
+    _refuse_remote_full_history(force_full_history)
     data_dir = _db_path().parent
     secret_key_path = data_dir / ".env"
     credentials_path = data_dir / "mi_fitness_credentials.enc"
@@ -892,6 +907,7 @@ def sync_tonal_data(days: int = 30, force_full_history: bool = False) -> dict[st
     and leave the hydration checkpoint untouched, so the next incremental
     sync resumes it correctly.
     """
+    _refuse_remote_full_history(force_full_history)
     data_dir = _db_path().parent
     secret_key_path = data_dir / ".env"
     credentials_path = data_dir / "tonal_credentials.enc"
