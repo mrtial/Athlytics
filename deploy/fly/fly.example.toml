@@ -1,0 +1,40 @@
+# Example settings for hosting Athlytics on Fly.io. Follow the steps in README.md.
+# Copy this file to fly.toml in the project folder, then change the two lines
+# marked CHANGE. Git ignores fly.toml, so your settings stay on your computer.
+#
+# Never put your key or password in this file. Use `fly secrets import`.
+
+app = "your-app-name"          # CHANGE: must be unique across all of Fly.io
+primary_region = "iad"         # Virginia, one of the cheapest regions
+
+[env]
+  ATHLYTICS_PUBLIC_URL = "https://your-app-name.fly.dev"  # CHANGE: use the same name
+  ATHLYTICS_DATA_DIR = "/data"
+  ATHLYTICS_DB_PATH = "/data/athlytics.db"
+  # Trust the https:// address reported by Fly's proxy, the only way in from the internet.
+  FORWARDED_ALLOW_IPS = "*"
+
+# Your database and saved logins live here and survive updates.
+[mounts]
+  source = "athlytics_data"
+  destination = "/data"
+  snapshot_retention = 14      # days
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  # Keep it running: the daily sync happens inside the app, so a sleeping app would miss it.
+  auto_stop_machines = "off"
+  auto_start_machines = false
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/healthz"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "30s"
+
+# Keep to one machine. SQLite can't be shared between two.
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

@@ -51,7 +51,7 @@ If your Garmin account has MFA enabled, the first connection may trigger an MFA 
 # When running with Docker:
 docker exec -it athlytics python scripts/login_garmin.py
 
-# When running locally:
+# When running without Docker:
 python scripts/login_garmin.py
 ```
 

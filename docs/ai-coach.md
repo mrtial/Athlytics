@@ -1,6 +1,6 @@
 # AI Coach & MCP Integration Guide
 
-The Athlytics **AI Coach** transforms state-of-the-art AI assistants (Claude, Google Gemini, ChatGPT, Cursor) into an evidence-based personal sports scientist and health coach connected directly to your local health data via the **Model Context Protocol (MCP)**.
+The Athlytics **AI Coach** transforms state-of-the-art AI assistants (Claude, Google Gemini, ChatGPT, Cursor) into an evidence-based personal sports scientist and health coach connected directly to your health data via the **Model Context Protocol (MCP)**.
 
 ---
 
@@ -24,7 +24,7 @@ Unlike typical fitness chatbots that guess without context, Athlytics provides *
 
 ```mermaid
 flowchart LR
-    subgraph Local Server
+    subgraph Athlytics
         DB[(SQLite Database)]
         APP[FastAPI Dashboard]
         MCP[MCP Server]
@@ -36,7 +36,7 @@ flowchart LR
 
     DB <--> APP
     DB <--> MCP
-    MCP <-->|Model Context Protocol\nstdio / JSON-RPC| LLM
+    MCP <-->|Model Context Protocol\nstdio or HTTPS| LLM
 ```
 
 - **Living Context Resources (`athlytics://`)**: Provides your AI with instant access to your 7-day health snapshot, current training plan, and athlete profile without needing manual data entry.
@@ -46,6 +46,9 @@ flowchart LR
 ---
 
 ## ⚙️ Setting Up Your AI Client
+
+> [!NOTE]
+> The `docker exec` setups below are for Athlytics running on the same computer as your AI client. If you host it on Fly.io, add it to Claude as a custom connector instead: see [step 8 in the README](../README.md#step-8-connect-claude) and the [self-hosting guide](self-hosting.md).
 
 ### Claude Desktop
 
