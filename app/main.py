@@ -12,12 +12,13 @@ import httpx
 from markupsafe import Markup
 
 from app.db import ensure_app_schema
+from app.login_throttle import LoginThrottle
 from core.config import get_or_create_secret_key
 from core.providers.tonal_client import TonalClient
 from core.security.credentials import CredentialStore
 from core.storage.db import connect
 
-from app.remote import RemoteConfig, load_remote_config
+from app.remote import RemoteConfig, apply_admin_credentials, load_remote_config
 from app.sync import BackgroundSyncScheduler, perform_sync_pass
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -68,7 +69,11 @@ def create_app(data_dir: Path, remote: RemoteConfig | None = None) -> FastAPI:
 
     conn = connect(db_path)
     ensure_app_schema(conn)
-    conn.close()
+    try:
+        if remote is not None:
+            apply_admin_credentials(conn, remote)
+    finally:
+        conn.close()
 
     secret_key = get_or_create_secret_key(env_path)
     credential_store = CredentialStore(secret_key, credentials_path)
@@ -134,6 +139,7 @@ def create_app(data_dir: Path, remote: RemoteConfig | None = None) -> FastAPI:
     # API during connect validation (app.data_sources.connect_tonal).
     app.state.tonal_client_factory = TonalClient
     app.state.remote = remote
+    app.state.login_throttle = LoginThrottle() if remote is not None else None
     app.state.secure_cookies = (
         remote is not None or os.environ.get("ATHLYTICS_SECURE_COOKIES", "false").lower() == "true"
     )
