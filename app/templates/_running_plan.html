@@ -1,0 +1,165 @@
+{# Running-plan layout: one page for desktop and phone. `item` is a plans_view
+   entry with a "running" view (see _running_plan_view). On a phone each week is
+   one tappable line; on desktop the same markup lays out as a seven-day table. #}
+{% macro plan_day(d, full=false) %}
+<div class="run-day {{ d.kind }}{% if d.is_today %} today{% endif %}{% if d.is_race %} race{% endif %}">
+  <span class="run-day-name">{{ d.label }}</span>
+  <span class="run-day-role">{{ d.full_role if full else d.role }}</span>
+  <span class="run-day-amount"><span class="run-day-main">{{ d.main }}</span>{% if d.sub %} <span class="run-day-sub">{{ d.sub }}</span>{% endif %}</span>
+</div>
+{% endmacro %}
+
+{% macro phase_block(p) %}
+<div class="run-block {{ p.tone }}{% if p.is_open %} now{% endif %}" title="{{ p.name }}">
+  <strong>{{ p.name }}</strong>
+  <span><span class="run-wide">Wk </span>{{ p.weeks_label }}</span>
+  {% if p.is_open %}<strong>Now</strong>{% endif %}
+</div>
+{% endmacro %}
+
+{% set plan = item.plan %}
+{% set run = item.running %}
+<article class="run-plan" aria-labelledby="plan-{{ plan.id }}">
+  <div class="run-title-row">
+    <div>
+      <h2 class="run-title" id="plan-{{ plan.id }}">{{ run.title }}</h2>
+      <p class="run-headline">
+        <strong>{{ run.headline.lead }}</strong>{% if run.headline.phase %}, {{ run.headline.phase }}{% endif %}.
+        {% if run.headline.days_left == 0 %}<strong>Race day is today.</strong>
+        {% elif run.headline.days_left %}<strong>{{ run.headline.days_left }} day{{ '' if run.headline.days_left == 1 else 's' }}</strong> to race day.{% endif %}
+        {% if plan.status != 'active' %}<span class="run-chip strong">{{ 'Canceled' if plan.status == 'archived' else plan.status.title() }}</span>{% endif %}
+      </p>
+    </div>
+    <details class="run-menu">
+      <summary aria-label="Manage plan"><span class="run-wide">Manage plan</span>{{ feather_icon('more-horizontal') }}</summary>
+      <div class="run-menu-items">
+        {% for status, label in [('active', 'Mark as active'), ('completed', 'Mark as complete'), ('archived', 'Cancel plan')] %}
+        {% if plan.status != status %}
+        <form action="/training-plans/{{ plan.id }}/status" method="POST">
+          <input type="hidden" name="status" value="{{ status }}">
+          <button type="submit">{{ label }}</button>
+        </form>
+        {% endif %}
+        {% endfor %}
+        <form action="/training-plans/{{ plan.id }}/delete" method="POST" onsubmit="return confirm('Are you sure you want to delete this plan?');">
+          <button type="submit" class="run-menu-delete">Delete plan</button>
+        </form>
+      </div>
+    </details>
+  </div>
+
+  {% if not item.is_open %}<details class="run-more"><summary class="run-card">Show full plan</summary>{% endif %}
+  <div class="run-sections">
+
+  {% if run.current %}
+  <section class="run-card run-pad run-week-now" aria-labelledby="now-{{ plan.id }}">
+    <div class="run-card-head">
+      <div>
+        <h3 id="now-{{ plan.id }}">This week</h3>
+        <p>{{ run.current.dates_label }}</p>
+      </div>
+      <p class="run-week-miles">
+        {% if run.current.run_total is not none %}<strong>{{ '%.1f' % run.current.run_total }}</strong> of {% endif %}{{ '%g' % run.current.planned_total }} {{ run.distance_unit }}{% if run.current.is_race_week %} + race{% endif %}
+      </p>
+    </div>
+    <div class="run-progress" aria-hidden="true"><div style="width: {{ run.current_progress_pct }}%"></div></div>
+    <div class="run-days">{% for d in run.current.days %}{{ plan_day(d, full=true) }}{% endfor %}</div>
+  </section>
+  {% endif %}
+
+  {% if run.phases %}
+  <section class="run-card run-pad" aria-labelledby="road-{{ plan.id }}">
+    <div class="run-card-head">
+      <div>
+        <h3 id="road-{{ plan.id }}">{{ run.road_title }}</h3>
+        {% if run.countdown %}<p>{% if run.countdown.weeks_left == 1 %}<strong>Race week</strong>{% else %}<strong>{{ run.countdown.weeks_left }} weeks</strong> to race day, including this one{% endif %}</p>{% endif %}
+      </div>
+      <p class="run-legend"><span class="ran">Run</span><span class="planned">Planned</span><span>{{ 'Miles' if run.distance_unit == 'mi' else 'Kilometers' }} per week</span></p>
+    </div>
+    <div class="run-chart" role="img" aria-label="Distance per week over {{ run.week_count }} weeks, planned and run. {{ run.stats[-1].label }}: {{ run.stats[-1].value }}.">
+      {% for b in run.bars %}
+      <div class="run-bar {{ b.tone }}">
+        <div class="planned" style="height: {{ b.planned_pct }}%"></div>
+        <div class="ran" style="height: {{ b.run_pct }}%"></div>
+        {% if b.tag %}<span style="bottom: calc({{ b.top_pct }}% + 3px)">{{ b.tag }}</span>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    <div class="run-blocks run-wide-grid" style="grid-template-columns: {% for p in run.phases %}minmax(0, {{ p.week_count }}fr) {% endfor %}">{% for p in run.phases %}{{ phase_block(p) }}{% endfor %}</div>
+    <div class="run-blocks run-phone-grid" style="grid-template-columns: {% for p in run.compact_phases %}minmax(46px, {{ p.week_count }}fr) {% endfor %}">{% for p in run.compact_phases %}{{ phase_block(p) }}{% endfor %}</div>
+    {% if run.countdown %}
+    {% set c = run.countdown %}
+    <div class="run-track {{ c.crowding }}" style="--here: {{ c.here_pct }}%; --finish: {{ c.finish_pct }}%; --label: {{ c.label_pct }}%">
+      <div class="run-track-line"></div>
+      <div class="run-track-line done"></div>
+      <span class="run-track-dot here"></span>
+      <span class="run-track-dot finish"></span>
+      <span class="run-track-label"><span class="run-wide">{{ c.label }}</span><span class="run-phone">{{ c.short_label }}</span></span>
+      <span class="run-track-here">Wk {{ c.week }}</span>
+      <span class="run-track-finish">Race day</span>
+    </div>
+    {% endif %}
+    <dl class="run-stats">
+      {% for stat in run.stats %}<div><dt>{{ stat.label }}</dt><dd>{{ stat.value }}</dd></div>{% endfor %}
+    </dl>
+  </section>
+
+  <section class="run-all-weeks" aria-labelledby="all-{{ plan.id }}">
+    <h3 id="all-{{ plan.id }}">All weeks</h3>
+    {% for phase in run.phases %}
+    <details class="run-card run-phase"{% if phase.is_open %} open{% endif %}>
+      <summary>
+        <span class="run-phase-name"><strong>{{ phase.name }}</strong><span>{{ phase.range_label }}</span></span>
+        <span class="run-phase-total">{{ phase.total_label }}</span>
+        {{ feather_icon('chevron-down', 'run-chevron') }}
+      </summary>
+      <div class="run-week-head" aria-hidden="true">
+        <span>Week</span>
+        <div class="run-days">{% for d in phase.weeks[0].days %}<span>{{ d.day }}</span>{% endfor %}</div>
+        <span>Total</span>
+      </div>
+      {% for w in phase.weeks %}
+      {% set week_id = "week-" ~ plan.id ~ "-" ~ w.week %}
+      <div class="run-week{% if w.is_current %} current{% endif %}{% if w.is_race_week %} race-week{% endif %}" id="{{ week_id }}">
+        <button type="button" class="run-week-tap" data-week-toggle="{{ week_id }}" aria-expanded="false" aria-controls="{{ week_id }}"
+          aria-label="Week {{ w.week }}, {{ w.dates_label }}, {{ w.total_label }}{% if w.status %}, {{ w.status }}{% endif %}"></button>
+        <div class="run-week-id"><strong>{{ w.week }}</strong><span>{{ w.dates_label }}</span></div>
+        <div class="run-days">{% for d in w.days %}{{ plan_day(d) }}{% endfor %}</div>
+        <div class="run-week-total">
+          <strong>{{ w.total_label }}</strong>
+          {% if w.status %}<span class="run-chip {{ w.tone }}">{{ w.status }}</span>{% endif %}
+          {% if w.note or w.details %}<button type="button" class="run-note-toggle" data-week-toggle="{{ week_id }}" aria-expanded="false" aria-controls="{{ week_id }}">Note</button>{% endif %}
+        </div>
+        {{ feather_icon('chevron-down', 'run-chevron') }}
+        {% if w.note or w.details %}
+        <div class="run-note">
+          {% if w.note %}<p>{{ w.note }}</p>{% endif %}
+          {% for detail in w.details %}<p><strong>{{ detail.label }}:</strong> {{ detail.text }}</p>{% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </details>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  <details class="run-card run-about">
+    <summary>About this plan{{ feather_icon('chevron-down', 'run-chevron') }}</summary>
+    <div>
+      {% if plan.goal_description %}<p>{{ plan.goal_description }}</p>{% endif %}
+      <dl class="run-stats">
+        {% for stat in run.about_stats %}<div><dt>{{ stat.label }}</dt><dd>{{ stat.value }}</dd></div>{% endfor %}
+      </dl>
+      {% if run.rhythm %}
+      <h4>A typical week</h4>
+      <dl class="run-rhythm">
+        {% for day in run.rhythm %}<div><dt>{{ day.day }}</dt><dd>{{ day.role }}</dd></div>{% endfor %}
+      </dl>
+      {% endif %}
+    </div>
+  </details>
+
+  </div>
+  {% if not item.is_open %}</details>{% endif %}
+</article>

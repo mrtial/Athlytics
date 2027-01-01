@@ -1,13 +1,16 @@
 import json
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+from itertools import groupby
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
 
 from app.dependencies import is_password_protected, require_admin_page
 from app.settings import DEFAULT_SKIN, get_athlete_age, get_athlete_name, get_persona, get_skin, get_theme, get_unit
+from core.analytics.execution import METERS_PER_MILE, daily_run_miles
 from core.storage import repository
+from core.storage.models import TrainingPlan
 
 router = APIRouter()
 
@@ -27,18 +30,13 @@ _FLAG_LABELS = {
     "transition": "Transition",
     "travel": "Travel",
 }
-_VERDICT_LABELS = {
-    "on_track": "On track",
-    "ahead": "Ahead",
-    "behind": "Behind",
-    "caution": "Caution",
+_VERDICTS = {
+    "on_track": ("On track", ""),
+    "ahead": ("Ahead", "ok"),
+    "behind": ("Behind", "warn"),
+    "caution": ("Caution", "bad"),
 }
-_VERDICT_CLASSES = {
-    "on_track": "on-track",
-    "ahead": "ahead",
-    "behind": "behind",
-    "caution": "caution",
-}
+_MAX_ROLE_LENGTH = 52
 _MARATHON_MILES = 26.2188
 _MARATHON_KM = 42.195
 
@@ -146,67 +144,6 @@ def _weekly_rhythm(plan_data: dict, today: date | None = None) -> list[dict]:
     return rows
 
 
-def _subphase_color_class(phase_number: int, subphase_name: str) -> str:
-    if subphase_name.lower() == "taper":
-        return "taper"
-    return "phase-1" if phase_number == 1 else "phase-2"
-
-
-def _timeline(plan_data: dict) -> dict:
-    phases = plan_data.get("phases") or []
-    segments = []
-    for phase in phases:
-        for sub in phase.get("subphases") or []:
-            weeks = str(sub.get("weeks", ""))
-            start_str, _, end_str = weeks.partition("-")
-            try:
-                week_count = (int(end_str.strip()) - int(start_str.strip()) + 1) if end_str else 1
-            except ValueError:
-                week_count = 1
-            segments.append(
-                {
-                    "name": sub.get("name"),
-                    "weeks_label": weeks,
-                    "week_count": max(week_count, 1),
-                    "color_class": _subphase_color_class(phase.get("phase"), sub.get("name", "")),
-                    "group_label": phase.get("name") if sub.get("name", "").lower() != "taper" else "Taper",
-                    "start_date": sub.get("start_date"),
-                    "end_date": sub.get("end_date"),
-                }
-            )
-
-    legend = []
-    for seg in segments:
-        if legend and legend[-1]["color_class"] == seg["color_class"]:
-            legend[-1]["end_date"] = seg["end_date"]
-        else:
-            legend.append(
-                {
-                    "color_class": seg["color_class"],
-                    "label": seg["group_label"],
-                    "start_date": seg["start_date"],
-                    "end_date": seg["end_date"],
-                }
-            )
-    for entry in legend:
-        start = date.fromisoformat(entry["start_date"]) if entry["start_date"] else None
-        end = date.fromisoformat(entry["end_date"]) if entry["end_date"] else None
-        entry["date_range_label"] = (
-            f"{start:%b %d} – {end:%b %d, %Y}" if start and end else ""
-        )
-
-    return {"segments": segments, "legend": legend}
-
-
-def _subphase_date_ranges(plan_data: dict) -> dict[str, tuple[str, str]]:
-    lookup = {}
-    for phase in plan_data.get("phases") or []:
-        for sub in phase.get("subphases") or []:
-            if sub.get("name"):
-                lookup[sub["name"]] = (sub.get("start_date"), sub.get("end_date"))
-    return lookup
-
-
 def _week_date_range_label(start_iso: str) -> str:
     start = date.fromisoformat(start_iso)
     end = start + timedelta(days=6)
@@ -292,83 +229,325 @@ def _actual_log_table(plan_data: dict) -> dict:
     return {"rows": rows}
 
 
-def _week_table(plan_data: dict, today: date | None = None) -> dict:
-    today = today or date.today()
-    schedule = plan_data.get("weekly_schedule") or []
-    day_keys = [day[:3].lower() for day in _DAY_ORDER]
-    subphase_dates = _subphase_date_ranges(plan_data)
+def _phase_tones(plan_data: dict) -> dict[str, str]:
+    """Colour step per subphase name: every base-building subphase shares one,
+    later ones deepen, and the taper takes the race-day colour."""
+    tones = {}
+    specific_count = 0
+    for phase in plan_data.get("phases") or []:
+        for sub in phase.get("subphases") or []:
+            name = sub.get("name") or ""
+            if name.lower() == "taper":
+                tones[name] = "finish"
+            elif phase.get("phase") == 1:
+                tones[name] = "base"
+            else:
+                tones[name] = "build" if specific_count == 0 else "peak"
+                specific_count += 1
+    return tones
 
-    rows = []
-    previous_phase = None
-    for week in schedule:
-        phase_name = week.get("phase")
-        if phase_name != previous_phase:
-            start_iso, end_iso = subphase_dates.get(phase_name, (None, None))
-            date_range_label = ""
-            if start_iso and end_iso:
-                date_range_label = f"{date.fromisoformat(start_iso):%b %d} – {date.fromisoformat(end_iso):%b %d, %Y}"
-            rows.append({"kind": "divider", "phase_name": phase_name, "date_range_label": date_range_label})
-            previous_phase = phase_name
 
-        week_start = date.fromisoformat(week["start_date"]) if week.get("start_date") else None
-        rest_days, _ = _effective_schedule(plan_data, week_start)
+def _short_date(day: date) -> str:
+    return f"{day:%b} {day.day}"
 
-        flag = week.get("flag")
-        cells = []
-        for day, key in zip(_DAY_ORDER, day_keys):
-            value = week.get(key)
-            cells.append(
-                {
-                    "day": day,
-                    "value": value,
-                    "note": week.get(f"{key}_note"),
-                    "is_rest": day in rest_days,
-                }
-            )
 
-        is_current = bool(week_start and week_start <= today <= week_start + timedelta(days=6))
+def _short_range(start: date, end: date) -> str:
+    return f"{_short_date(start)} – {end.day if start.month == end.month else _short_date(end)}"
 
-        # Weekly check-ins write an "actual" object onto the week entry after
-        # reviewing that week (see marathon-weekly-checkin skill) — it's absent
-        # until a check-in has happened for that week, which is expected for
-        # future weeks and simply renders as no progress info. "days" is an
-        # optional per-day mileage breakdown keyed the same as the prescribed
-        # day columns, so a run can be attributed to a rest day.
+
+def _short_role(text: str | None) -> str:
+    """A workout note trimmed to fit a day cell, cut at a natural break."""
+    text = (text or "").strip()
+    if len(text) <= _MAX_ROLE_LENGTH:
+        return text
+    head = re.split(r"[:;]| \(", text, maxsplit=1)[0].strip()
+    if len(head) <= _MAX_ROLE_LENGTH:
+        return head
+    return head[:_MAX_ROLE_LENGTH].rsplit(" ", 1)[0] + "…"
+
+
+def _race_place(race: str | None) -> str | None:
+    """'Rome Marathon 2027' -> 'Rome', or None when the name has no such place."""
+    match = re.match(r"(.+?)\s+(?:half\s+)?marathon\b", race or "", re.IGNORECASE)
+    return match.group(1) if match else None
+
+
+def _athlete_today(conn, now_utc: datetime | None = None) -> date:
+    """Today where the athlete is, from the UTC offset of their latest activity.
+
+    The server usually runs in UTC, which is already tomorrow during a US
+    evening. Falls back to the server's date when no activity has an offset.
+    """
+    for activity in repository.get_activities(conn, limit=20):
+        if activity.utc_offset_minutes is not None:
+            now_utc = now_utc or datetime.now(timezone.utc).replace(tzinfo=None)
+            return (now_utc + timedelta(minutes=activity.utc_offset_minutes)).date()
+    return date.today()
+
+
+def _plan_day(
+    name: str,
+    day: date | None,
+    planned: float | None,
+    note: str | None,
+    rhythm_role: str | None,
+    is_rest: bool,
+    ran: dict | None,
+    is_over: bool,
+    today: date,
+    race_date: date,
+    distance_unit: str,
+) -> dict:
+    """One day of a plan week: what was planned, what happened, and how to show it.
+
+    `ran` maps day keys to distances, or is None when there is no record either
+    way, in which case nothing is called missed.
+    """
+    done = (ran or {}).get(name.lower()) or 0
+    is_optional = (note or "").lower().startswith("optional")
+    role = _short_role(note) if note else re.split(r";| \(", rhythm_role or "", maxsplit=1)[0]
+    if done and planned:
+        kind, main, sub = "done", f"{done:.1f}", f"of {planned:g}"
+    elif done and is_optional:
+        kind, main, sub = "done", f"{done:.1f}", "optional"
+    elif done:
+        kind, main, sub, role = "extra", f"{done:.1f}", "extra", "Unplanned run"
+    elif (planned or is_optional) and is_over and ran is not None:
+        kind = "missed"
+        main = "Skipped" if is_optional else "Missed"
+        sub = f"{planned:g} {distance_unit}" if planned else ""
+    elif planned:
+        kind, main, sub = "planned", f"{planned:g}", distance_unit
+    elif is_optional:
+        kind, main, sub = "rest", "Optional", ""
+    else:
+        kind, main, sub, role = "rest", "Rest" if is_rest else "—", "", ""
+    is_today = day == today
+    return {
+        "day": name,
+        "label": "Today" if is_today else f"{name} {day.day}" if day else name,
+        "role": role,
+        "full_role": note if note and kind != "extra" else role,
+        "main": main,
+        "sub": sub,
+        "kind": kind,
+        "is_today": is_today,
+        "is_race": bool(planned and day == race_date),
+    }
+
+
+def _week_status(week: dict, is_current: bool, is_past: bool, verdict: str | None) -> tuple[str | None, str]:
+    """Label and colour for a week; what happened outranks what was planned."""
+    flag = week.get("flag")
+    if flag == "race":
+        return _FLAG_LABELS[flag], "race"
+    if is_current:
+        return "This week", "now"
+    if verdict in _VERDICTS:
+        return _VERDICTS[verdict]
+    if is_past and flag != "travel":
+        return "To review", "strong"
+    if flag == "taper":  # the phase heading already says it
+        return None, ""
+    return _FLAG_LABELS.get(flag), "bad" if flag == "key" else "strong"
+
+
+def _plan_weeks(
+    plan_data: dict, today: date, race_date: date, run_distances: dict[date, float]
+) -> list[dict]:
+    """Every scheduled week with its planned and actual distance per day.
+
+    Weekly check-ins write an `actual` object onto a week after reviewing it
+    (see the marathon-weekly-checkin skill). Until then, `run_distances` (synced
+    runs by local day) fills in the current week and any unreviewed past week.
+    """
+    distance_unit = plan_data.get("unit") or "mi"
+    weeks = []
+    for week in plan_data.get("weekly_schedule") or []:
+        start = date.fromisoformat(week["start_date"]) if week.get("start_date") else None
+        dates = [start + timedelta(days=i) if start else None for i in range(7)]
+        is_current = bool(start and dates[0] <= today <= dates[6])
+        is_past = bool(start and dates[6] < today)
+        rest_days, rhythm = _effective_schedule(plan_data, start)
+
         actual = week.get("actual") or {}
-        verdict = actual.get("verdict")
-        actual_days = actual.get("days") or {}
-        actual_cells = [
-            {
-                "day": day,
-                "value": actual_days.get(key),
-                "is_rest": day in rest_days,
-                "is_unplanned": bool(day in rest_days and actual_days.get(key)),
-            }
-            for day, key in zip(_DAY_ORDER, day_keys)
-        ]
+        synced = {name.lower(): run_distances[day] for name, day in zip(_DAY_ORDER, dates) if run_distances.get(day)}
+        if synced and (is_current or (is_past and not actual)):
+            ran, run_total = synced, sum(synced.values())
+        elif actual:
+            run_total = actual.get("total")
+            ran = actual.get("days") if "days" in actual else ({} if run_total == 0 else None)
+        elif is_current and run_distances:
+            ran, run_total = {}, 0
+        else:
+            ran, run_total = None, None
 
-        rows.append(
+        days = [
+            _plan_day(
+                name, day, week.get(name.lower()), week.get(f"{name.lower()}_note"), rhythm.get(name),
+                is_rest=name in rest_days, ran=ran, is_over=(bool(actual) and not is_current) or bool(day and day < today),
+                today=today, race_date=race_date, distance_unit=distance_unit,
+            )
+            for name, day in zip(_DAY_ORDER, dates)
+        ]
+        planned_total = week.get("total", week.get("total_training"))
+        is_race_week = week.get("flag") == "race"
+        planned_label = f"{planned_total:g}" if planned_total is not None else "—"
+        ran_label = f"{round(run_total, 1):g} / " if run_total is not None else ""
+        status, tone = _week_status(week, is_current, is_past, actual.get("verdict"))
+        weeks.append(
             {
-                "kind": "week",
                 "week": week.get("week"),
-                "dates_label": _week_date_range_label(week["start_date"]) if week.get("start_date") else "",
-                "cells": cells,
-                "total": week.get("total", week.get("total_training")),
-                "total_extra_label": "+ race" if flag == "race" else None,
-                "flag": flag,
-                "flag_label": _FLAG_LABELS.get(flag),
-                "is_race_week": flag == "race",
+                "phase": week.get("phase"),
+                "start": start,
+                "end": dates[6],
+                "dates_label": _short_range(start, dates[6]) if start else "",
+                "days": days,
+                "planned_total": planned_total or 0,
+                "run_total": run_total,
+                # The race itself is left out of the training total but belongs on the chart.
+                "chart_planned": sum(week.get(name.lower()) or 0 for name in _DAY_ORDER) if is_race_week else planned_total or 0,
+                "total_label": f"{ran_label}{planned_label} {'+ race' if is_race_week else distance_unit}",
+                "status": status,
+                "tone": tone,
                 "is_current": is_current,
-                "actual_cells": actual_cells,
-                "actual_total": actual.get("total"),
-                "actual_note": actual.get("note"),
-                "verdict_label": _VERDICT_LABELS.get(verdict),
-                "verdict_class": _VERDICT_CLASSES.get(verdict),
-                "has_actual": bool(actual),
+                "is_race_week": is_race_week,
+                "note": actual.get("note"),
+                "details": [
+                    {"label": d["day"], "text": d["full_role"]} for d in days if d["full_role"] != d["role"]
+                ],
             }
         )
+    return weeks
 
-    return {"days": _DAY_ORDER, "rows": rows}
+
+def _plan_phases(weeks: list[dict], tones: dict[str, str], distance_unit: str) -> list[dict]:
+    """Consecutive weeks of the same phase, grouped; only the current one starts open."""
+    phases = []
+    for name, group in groupby(weeks, key=lambda w: w["phase"]):
+        members = list(group)
+        first, last = members[0], members[-1]
+        weeks_label = str(first["week"]) if first is last else f"{first['week']}–{last['week']}"
+        run_totals = [w["run_total"] for w in members if w["run_total"] is not None]
+        ran_label = f"{round(sum(run_totals), 1):g} / " if run_totals else ""
+        dates_label = f", {_short_range(first['start'], last['end'])}" if first["start"] and last["end"] else ""
+        phases.append(
+            {
+                "name": name or "Plan",
+                "weeks": members,
+                "week_count": len(members),
+                "weeks_label": weeks_label,
+                "range_label": f"Week{'' if first is last else 's'} {weeks_label}{dates_label}",
+                "total_label": f"{ran_label}{sum(w['planned_total'] for w in members):g} {distance_unit}",
+                "tone": tones.get(name, "base"),
+                "is_open": any(w["is_current"] for w in members),
+            }
+        )
+    return phases
+
+
+def _compact_phases(phases: list[dict]) -> list[dict]:
+    """Phase blocks for a phone: consecutive base subphases become one "Base" block."""
+    blocks = []
+    for is_base, group in groupby(phases, key=lambda p: p["tone"] == "base"):
+        members = list(group)
+        if is_base and len(members) > 1:
+            first, last = members[0]["weeks"][0], members[-1]["weeks"][-1]
+            blocks.append(
+                {
+                    "name": "Base",
+                    "week_count": sum(p["week_count"] for p in members),
+                    "weeks_label": f"{first['week']}–{last['week']}",
+                    "tone": "base",
+                    "is_open": any(p["is_open"] for p in members),
+                }
+            )
+        else:
+            blocks.extend(members)
+    return blocks
+
+
+def _running_plan_view(
+    plan_data: dict, plan: TrainingPlan, today: date, unit: str, run_distances: dict[date, float]
+) -> dict:
+    """Everything the running-plan layout shows, ready to print."""
+    distance_unit = plan_data.get("unit") or "mi"
+    weeks = _plan_weeks(plan_data, today, plan.target_date, run_distances)
+    phases = _plan_phases(weeks, _phase_tones(plan_data), distance_unit)
+    current_index = next((i for i, w in enumerate(weeks) if w["is_current"]), None)
+    current = weeks[current_index] if current_index is not None else None
+    days_left = (plan.target_date - today).days
+
+    if current:
+        headline = {"lead": f"Week {current['week']} of {plan_data.get('total_weeks') or len(weeks)}", "phase": current["phase"]}
+    elif today < plan.start_date:
+        headline = {"lead": f"Starts {_short_date(plan.start_date)}", "phase": None}
+    else:
+        headline = {"lead": "Finished" if days_left < 0 else f"Race day {_short_date(plan.target_date)}", "phase": None}
+    headline["days_left"] = days_left if days_left >= 0 else None
+
+    stats = [{"label": "Race day", "value": f"{_short_date(plan.target_date)}, {plan.target_date.year}"}]
+    goal = plan_data.get("goal")
+    if goal:
+        stats.append({"label": "Goal", "value": goal[0].upper() + goal[1:]})
+    goal_pace = _goal_pace_label(goal, distance_unit)
+    if goal_pace:
+        stats.append({"label": "Goal pace", "value": goal_pace})
+    training_weeks = [w for w in weeks if not w["is_race_week"]]
+    biggest = max(training_weeks, key=lambda w: w["planned_total"], default=None)
+    if biggest:
+        stats.append({"label": "Biggest week", "value": f"{biggest['planned_total']:g} {distance_unit}, week {biggest['week']}"})
+
+    # A little headroom so the biggest week's label fits above its bar.
+    chart_max = max((max(w["chart_planned"], w["run_total"] or 0) for w in weeks), default=0) * 1.15 or 1
+    bars = [
+        {
+            "planned_pct": round(w["chart_planned"] / chart_max * 100, 1),
+            "run_pct": round((w["run_total"] or 0) / chart_max * 100, 1),
+            "top_pct": round(max(w["chart_planned"], w["run_total"] or 0) / chart_max * 100, 1),
+            "tone": "finish" if w["is_race_week"] else "now" if w["is_current"] else "",
+            "tag": f"{w['planned_total']:g}" if w is biggest else None,
+        }
+        for w in weeks
+    ]
+
+    countdown = None
+    if current:
+        here, finish = ((current_index + 0.5) / len(weeks) * 100, (len(weeks) - 0.5) / len(weeks) * 100)
+        weeks_left = len(weeks) - current_index
+        countdown = {
+            "week": current["week"],
+            "weeks_left": weeks_left,
+            "label": "Race week" if weeks_left == 1 else f"{weeks_left} wk to race day",
+            "short_label": "Race week" if weeks_left == 1 else f"{weeks_left} wk to go",
+            "here_pct": round(here, 2),
+            "finish_pct": round(finish, 2),
+            "label_pct": round((here + finish) / 2, 2),
+            # Late in the plan the dots are too close for a label between them.
+            "crowding": "tight" if finish - here < 17 else "tight-phone" if finish - here < 33 else "",
+        }
+
+    place = _race_place(plan_data.get("race") or plan.title)
+    shown = {"Race day", "Goal pace"}
+    return {
+        "title": re.sub(r"\s+training plan$", "", plan.title, flags=re.IGNORECASE),
+        "headline": headline,
+        "current": current,
+        "current_progress_pct": (
+            min(round((current["run_total"] or 0) / current["planned_total"] * 100, 1), 100)
+            if current and current["planned_total"] else 0
+        ),
+        "distance_unit": distance_unit,
+        "road_title": f"Road to {place}" if place else "Road to race day",
+        "week_count": len(weeks),
+        "bars": bars,
+        "phases": phases,
+        "compact_phases": _compact_phases(phases),
+        "countdown": countdown,
+        "stats": stats,
+        "about_stats": [s for s in _stat_row(plan_data, plan.target_date, plan.start_date, unit) if s["label"] not in shown],
+        "rhythm": _weekly_rhythm(plan_data, today),
+    }
 
 
 @router.get("/training-plans")
@@ -376,7 +555,7 @@ def training_plans_page(request: Request, conn=Depends(require_admin_page)):
     templates = request.app.state.templates
     unit = get_unit(conn)
 
-    today = date.today()
+    today = _athlete_today(conn)
     plans = repository.get_training_plans(conn)
     plans_view = []
     for plan in plans:
@@ -392,10 +571,10 @@ def training_plans_page(request: Request, conn=Depends(require_admin_page)):
         is_strength = plan_type == "strength" or (plan_type is None and plan_data and plan_data.get("sessions"))
 
         if is_running:
-            view["stats"] = _stat_row(plan_data, plan.target_date, plan.start_date, unit)
-            view["rhythm"] = _weekly_rhythm(plan_data, today)
-            view["timeline"] = _timeline(plan_data)
-            view["week_table"] = _week_table(plan_data, today)
+            run_distances = daily_run_miles(conn, plan.start_date, min(today, plan.target_date))
+            if plan_data.get("unit") == "km":
+                run_distances = {day: miles * METERS_PER_MILE / 1000 for day, miles in run_distances.items()}
+            view["running"] = _running_plan_view(plan_data, plan, today, unit, run_distances)
         elif is_strength:
             view["stats"] = _strength_stat_row(plan_data, plan.target_date, plan.start_date)
             view["rhythm"] = _weekly_rhythm(plan_data, today)
@@ -404,6 +583,10 @@ def training_plans_page(request: Request, conn=Depends(require_admin_page)):
             if plan_data.get("actual_log"):
                 view["actual_log_table"] = _actual_log_table(plan_data)
         plans_view.append(view)
+    # The newest active running plan opens in full even when a strength plan is newer.
+    main_running = next((v for v in plans_view if "running" in v and v["plan"].status == "active"), None)
+    for index, view in enumerate(plans_view):
+        view["is_open"] = index == 0 or view is main_running
 
     targets = repository.get_targets(conn)
     targets_view = [

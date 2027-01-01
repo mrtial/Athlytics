@@ -152,6 +152,21 @@ def _summarize_run(activity: Activity, laps: list[ActivityLap]) -> dict:
     }
 
 
+def daily_run_miles(conn: sqlite3.Connection, start_date: date, end_date: date) -> dict[date, float]:
+    """Miles run per local calendar day in [start_date, end_date]; days without a run are absent."""
+    # UTC start times can fall a day either side of the local date, so query wide and filter.
+    runs = repository.get_activities(
+        conn, start_date=start_date - timedelta(days=1), end_date=end_date + timedelta(days=1),
+        activity_type="running", limit=5000,
+    )
+    miles: dict[date, float] = {}
+    for run in runs:
+        day = _local_date(run)
+        if start_date <= day <= end_date and run.distance_meters:
+            miles[day] = miles.get(day, 0) + run.distance_meters / METERS_PER_MILE
+    return miles
+
+
 def build_training_execution(
     conn: sqlite3.Connection, start_date: date, end_date: date, activity_type: str = "running"
 ) -> dict:

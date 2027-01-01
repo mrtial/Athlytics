@@ -8,8 +8,6 @@ from app.routes.training_plans import (
     _operator_symbol,
     _parse_plan_data,
     _stat_row,
-    _timeline,
-    _week_table,
     _weekly_rhythm,
     _window_label,
 )
@@ -164,22 +162,6 @@ def _plan_data_with_phases():
     }
 
 
-def test_timeline_builds_one_segment_per_subphase_with_week_counts():
-    timeline = _timeline(_plan_data_with_phases())
-
-    assert [s["name"] for s in timeline["segments"]] == ["Foundation", "Base Peak", "Build", "Taper"]
-    assert [s["week_count"] for s in timeline["segments"]] == [4, 4, 4, 2]
-    assert [s["color_class"] for s in timeline["segments"]] == ["phase-1", "phase-1", "phase-2", "taper"]
-
-
-def test_timeline_legend_merges_consecutive_same_color_segments():
-    timeline = _timeline(_plan_data_with_phases())
-
-    assert [entry["color_class"] for entry in timeline["legend"]] == ["phase-1", "phase-2", "taper"]
-    assert timeline["legend"][0]["date_range_label"] == "Aug 17 – Oct 11, 2026"
-    assert timeline["legend"][2]["label"] == "Taper"
-
-
 def _plan_data_with_schedule():
     data = _plan_data_with_phases()
     data["weekly_schedule"] = [
@@ -189,60 +171,6 @@ def _plan_data_with_schedule():
         {"week": 14, "phase": "Taper", "start_date": "2026-11-16", "tue": 3, "wed": 2, "thu": 2, "sat": 1, "sun": 26.2, "sun_note": "RACE DAY", "total_training": 8, "flag": "race"},
     ]
     return data
-
-
-def test_week_table_uses_all_days_as_columns_in_week_order():
-    result = _week_table(_plan_data_with_schedule())
-
-    assert result["days"] == ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-
-
-def test_week_table_inserts_divider_row_on_phase_change_only():
-    result = _week_table(_plan_data_with_schedule())
-
-    kinds_and_phases = [(r["kind"], r.get("phase_name")) for r in result["rows"]]
-    assert kinds_and_phases == [
-        ("divider", "Foundation"),
-        ("week", None),
-        ("week", None),
-        ("divider", "Base Peak"),
-        ("week", None),
-        ("divider", "Taper"),
-        ("week", None),
-    ]
-
-
-def test_week_table_divider_includes_subphase_date_range():
-    result = _week_table(_plan_data_with_schedule())
-
-    dividers = [r for r in result["rows"] if r["kind"] == "divider"]
-    assert dividers[0]["date_range_label"] == "Aug 17 – Sep 13, 2026"
-
-
-def test_week_table_week_row_has_cells_for_every_day_including_rest():
-    result = _week_table(_plan_data_with_schedule())
-
-    first_week = next(r for r in result["rows"] if r["kind"] == "week")
-    assert [c["day"] for c in first_week["cells"]] == ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-    assert [c["value"] for c in first_week["cells"]] == [None, 2, 2, 2, None, 1, 5]
-    assert [c["is_rest"] for c in first_week["cells"]] == [True, False, False, False, True, False, False]
-    assert first_week["cells"][2]["note"] == "Easy"
-    assert first_week["dates_label"] == "Aug 17 – Aug 23"
-    assert first_week["total"] == 12
-    assert first_week["flag_label"] is None
-    assert first_week["has_actual"] is False
-
-
-def test_week_table_marks_has_actual_when_week_has_a_checked_in_actual():
-    data = _plan_data_with_schedule()
-    data["weekly_schedule"][0]["actual"] = {"total": 14.8, "verdict": "ahead", "note": "Ran extra"}
-
-    result = _week_table(data)
-
-    first_week = next(r for r in result["rows"] if r["kind"] == "week")
-    assert first_week["has_actual"] is True
-    assert first_week["actual_total"] == 14.8
-    assert first_week["verdict_label"] == "Ahead"
 
 
 def test_actual_log_table_summarizes_each_week_newest_first():
@@ -296,34 +224,6 @@ def _plan_data_with_rest_day_change():
     return data
 
 
-def test_week_table_rest_days_follow_schedule_change_from_its_effective_week():
-    result = _week_table(_plan_data_with_rest_day_change())
-
-    weeks = [r for r in result["rows"] if r["kind"] == "week"]
-    before, after = weeks[0], weeks[2]
-    assert [c["is_rest"] for c in before["cells"]] == [True, False, False, False, True, False, False]
-    assert [c["is_rest"] for c in after["cells"]] == [True, False, False, True, False, False, False]
-    assert after["cells"][4]["value"] == 2.5
-
-
-def test_week_table_past_weeks_keep_original_rest_days_after_a_schedule_change():
-    result = _week_table(_plan_data_with_rest_day_change())
-
-    weeks = [r for r in result["rows"] if r["kind"] == "week"]
-    assert [c["is_rest"] for c in weeks[1]["cells"]] == [True, False, False, False, True, False, False]
-
-
-def test_week_table_unplanned_flag_uses_that_weeks_rest_days():
-    data = _plan_data_with_rest_day_change()
-    data["weekly_schedule"][2]["actual"] = {"total": 5, "verdict": "on_track", "days": {"thu": 2.5, "fri": 2.5}}
-
-    result = _week_table(data)
-
-    after = [r for r in result["rows"] if r["kind"] == "week"][2]
-    unplanned = [c["day"] for c in after["actual_cells"] if c["is_unplanned"]]
-    assert unplanned == ["Thu"]
-
-
 def test_weekly_rhythm_uses_latest_schedule_change_effective_today():
     data = {
         "rest_days": ["Mon", "Fri"],
@@ -343,15 +243,6 @@ def test_weekly_rhythm_uses_latest_schedule_change_effective_today():
     assert before["Fri"]["is_rest"] is True and before["Thu"]["is_rest"] is False
     assert after["Thu"]["is_rest"] is True and after["Fri"]["is_rest"] is False
     assert after["Fri"]["role"] == "Easy run"
-
-
-def test_week_table_falls_back_to_total_training_for_race_week():
-    result = _week_table(_plan_data_with_schedule())
-
-    race_week = next(r for r in result["rows"] if r["kind"] == "week" and r.get("is_race_week"))
-    assert race_week["total"] == 8
-    assert race_week["total_extra_label"] == "+ race"
-    assert race_week["flag_label"] == "Race week"
 
 
 def _target(**overrides):
