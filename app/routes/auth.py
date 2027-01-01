@@ -55,13 +55,24 @@ def login_submit(
     templates = request.app.state.templates
     theme = get_theme(conn) or DEFAULT_THEME
     skin = get_skin(conn) or DEFAULT_SKIN
-    if not authenticate_admin(conn, username, password):
+
+    def refuse(error: str, status_code: int):
         return templates.TemplateResponse(
             request=request,
             name="login.html",
-            context={"error": "Invalid username or password.", "theme": theme, "skin": skin},
-            status_code=401,
+            context={"error": error, "theme": theme, "skin": skin},
+            status_code=status_code,
         )
+
+    throttle = request.app.state.login_throttle  # None in local mode
+    if throttle is not None and throttle.is_locked():
+        return refuse("Too many failed attempts. Try again in 15 minutes.", 429)
+    if not authenticate_admin(conn, username, password):
+        if throttle is not None:
+            throttle.record_failure()
+        return refuse("Invalid username or password.", 401)
+    if throttle is not None:
+        throttle.record_success()
 
     token = create_session(conn)
     response = RedirectResponse(url="/dashboard", status_code=303)

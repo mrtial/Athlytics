@@ -5,6 +5,7 @@ living dynamic context resources (athlytics://), and evidence-based workflow pro
 """
 import copy
 import dataclasses
+import functools
 import json
 import logging
 import os
@@ -14,9 +15,12 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from app.db import ensure_app_schema
+from app.remote import PUBLIC_URL_VAR
 from core.analytics import Anomaly, Trend, detect_anomalies_for_metrics, get_trend as analytics_get_trend
+from core.scheduler.locks import ProviderBusyError, provider_lock
 from core.storage import repository
 from core.storage.db import connect
 from core.storage.models import Activity, CoachNote, MetricReading, MetricSummary, Report, Target, TrainingPlan
@@ -41,6 +45,10 @@ SYNC_RESYNC_GRACE_DAYS = 3  # re-walk the trailing 3 days on every sync so a
                             # picked up instead of being skipped forever --
                             # see sync_all_metrics's resync_grace_days.
 
+PROVIDER_WAIT_SECONDS = 10.0  # long enough for another tool call to finish,
+                              # short enough not to sit through a whole sync
+PROVIDER_LABELS = {"garmin": "Garmin", "strava": "Strava", "mi_fitness": "Mi Fitness", "tonal": "Tonal"}
+
 logger = logging.getLogger(__name__)
 
 mcp = MCPServer("Athlytics")
@@ -48,6 +56,39 @@ mcp = MCPServer("Athlytics")
 
 def _db_path() -> Path:
     return Path(os.environ.get(DB_PATH_ENV_VAR, str(DEFAULT_DB_PATH)))
+
+
+def _uses_provider(source: str):
+    """Marks a tool that contacts a provider, so it takes turns with the
+    background sync and other tools. Goes below @mcp.tool(). The locks aren't
+    re-entrant, so a marked tool must not call another one."""
+
+    def decorate(tool):
+        @functools.wraps(tool)
+        def wrapper(*args, **kwargs):
+            try:
+                with provider_lock(source, timeout=PROVIDER_WAIT_SECONDS):
+                    return tool(*args, **kwargs)
+            except ProviderBusyError:
+                # ToolError: the library hides the text of any other exception.
+                raise ToolError(
+                    f"A {PROVIDER_LABELS[source]} sync is already running. Try again in a few minutes."
+                ) from None
+
+        return wrapper
+
+    return decorate
+
+
+def _refuse_remote_full_history(force_full_history: bool) -> None:
+    """A full history sync can run for an hour, and Claude stops waiting long
+    before that. The dashboard runs the same sync in the background."""
+    public_url = os.environ.get(PUBLIC_URL_VAR, "").strip().rstrip("/")
+    if force_full_history and public_url:
+        raise ToolError(
+            f"Full history syncs take too long to run from here. Use the Full History Sync button at "
+            f"{public_url}/connections instead. It runs in the background."
+        )
 
 
 @contextmanager
@@ -229,6 +270,7 @@ def get_activity_laps(activity_id: str) -> dict:
 
 
 @mcp.tool()
+@_uses_provider("garmin")
 def get_activity_series(activity_id: str, resolution_seconds: int = 60) -> dict:
     """Minute-by-minute (or finer) detail for one Garmin activity: heart rate, pace per mile, cadence, power and elevation over time, fetched LIVE from Garmin and downsampled to one point per `resolution_seconds` (10-600, default 60). Never stored -- a 70-minute run is ~1,400 raw points. Use it when per-lap numbers are not enough, e.g. to see exactly where a tempo block faded or when heart rate started climbing. Garmin activities only; `activity_id` accepts the full id ("garmin:24675159797") or the raw id."""
     from core.analytics.execution import downsample_series
@@ -564,6 +606,7 @@ def log_coach_note(
 
 
 @mcp.tool()
+@_uses_provider("garmin")
 def sync_garmin_data(days: int = 30, force_full_history: bool = False) -> dict[str, str]:
     """Trigger a sync from Garmin Connect to pull health and workout data into Athlytics.
 
@@ -584,6 +627,7 @@ def sync_garmin_data(days: int = 30, force_full_history: bool = False) -> dict[s
     hydration entirely and leave its checkpoint untouched, so the next
     incremental sync resumes it correctly.
     """
+    _refuse_remote_full_history(force_full_history)
     data_dir = _db_path().parent
     secret_key_path = data_dir / ".env"
     credentials_path = data_dir / "garmin_credentials.enc"
@@ -620,6 +664,7 @@ def sync_garmin_data(days: int = 30, force_full_history: bool = False) -> dict[s
 
 
 @mcp.tool()
+@_uses_provider("garmin")
 def refetch_garmin_metric_range(metric_type: str, start: str, end: str) -> dict[str, str | int | list[str]]:
     """Force a direct refetch of one Garmin metric_type over an explicit date range, bypassing the sync checkpoint entirely.
 
@@ -683,6 +728,7 @@ def refetch_garmin_metric_range(metric_type: str, start: str, end: str) -> dict[
 
 
 @mcp.tool()
+@_uses_provider("garmin")
 def refetch_garmin_sleep_detail_range(start: str, end: str) -> dict:
     """Force a direct re-hydration of Garmin sleep detail (session, stage timeline, restlessness) over an explicit date range, bypassing the sync checkpoint entirely -- same rationale as refetch_garmin_metric_range, for the sleep-detail hydration path instead of a flat metric_type.
 
@@ -734,6 +780,7 @@ def _garmin_provider():
 
 
 @mcp.tool()
+@_uses_provider("garmin")
 def refetch_garmin_activity_range(start: str, end: str) -> dict[str, str | int]:
     """Force a direct refetch of Garmin activities over an explicit date range and upsert them, bypassing the sync checkpoint entirely.
 
@@ -758,6 +805,7 @@ def refetch_garmin_activity_range(start: str, end: str) -> dict[str, str | int]:
 
 
 @mcp.tool()
+@_uses_provider("strava")
 def sync_strava_data(days: int = 30, force_full_history: bool = False) -> dict[str, str]:
     """Trigger a sync from Strava to pull activity data into Athlytics.
 
@@ -767,6 +815,7 @@ def sync_strava_data(days: int = 30, force_full_history: bool = False) -> dict[s
     force_full_history=True to ignore checkpoints and refetch each metric_type's
     entire history from `days` ago through today.
     """
+    _refuse_remote_full_history(force_full_history)
     data_dir = _db_path().parent
     secret_key_path = data_dir / ".env"
     credentials_path = data_dir / "strava_credentials.enc"
@@ -795,6 +844,7 @@ def sync_strava_data(days: int = 30, force_full_history: bool = False) -> dict[s
 
 
 @mcp.tool()
+@_uses_provider("mi_fitness")
 def sync_mi_fitness_data(days: int = 30, force_full_history: bool = False) -> dict[str, str]:
     """Trigger a sync from Mi Fitness to pull health data into Athlytics.
 
@@ -804,6 +854,7 @@ def sync_mi_fitness_data(days: int = 30, force_full_history: bool = False) -> di
     force_full_history=True to ignore checkpoints and refetch each metric_type's
     entire history from `days` ago through today.
     """
+    _refuse_remote_full_history(force_full_history)
     data_dir = _db_path().parent
     secret_key_path = data_dir / ".env"
     credentials_path = data_dir / "mi_fitness_credentials.enc"
@@ -832,6 +883,7 @@ def sync_mi_fitness_data(days: int = 30, force_full_history: bool = False) -> di
 
 
 @mcp.tool()
+@_uses_provider("tonal")
 def sync_tonal_data(days: int = 30, force_full_history: bool = False) -> dict[str, str]:
     """Trigger a sync from Tonal to pull muscle-readiness, strength-score, and workout metrics into Athlytics.
 
@@ -855,6 +907,7 @@ def sync_tonal_data(days: int = 30, force_full_history: bool = False) -> dict[st
     and leave the hydration checkpoint untouched, so the next incremental
     sync resumes it correctly.
     """
+    _refuse_remote_full_history(force_full_history)
     data_dir = _db_path().parent
     secret_key_path = data_dir / ".env"
     credentials_path = data_dir / "tonal_credentials.enc"
@@ -889,6 +942,7 @@ def sync_tonal_data(days: int = 30, force_full_history: bool = False) -> dict[st
 
 
 @mcp.tool()
+@_uses_provider("tonal")
 def search_tonal_movements(query: str | None = None, muscle_group: str | None = None) -> list[dict]:
     """Search the Tonal movement library by a name/muscle-group keyword and/or an exact muscle group (e.g. 'Chest', 'Quads')."""
     data_dir = _db_path().parent
@@ -910,6 +964,7 @@ def search_tonal_movements(query: str | None = None, muscle_group: str | None = 
 
 
 @mcp.tool()
+@_uses_provider("tonal")
 def get_tonal_workout_history(limit: int = 10) -> list[dict]:
     """Fetch the athlete's most recent Tonal strength workouts (most recent first), each with an activity_id usable with get_tonal_workout_detail."""
     data_dir = _db_path().parent
@@ -968,6 +1023,7 @@ def get_muscle_group_volume(start_date: str, end_date: str) -> list[dict]:
 
 
 @mcp.tool()
+@_uses_provider("tonal")
 def get_tonal_workout_detail(activity_id: str) -> dict:
     """Fetch the per-set breakdown (reps, weight, volume, one-rep-max) for one Tonal workout by activity_id."""
     data_dir = _db_path().parent
@@ -990,6 +1046,7 @@ def get_tonal_workout_detail(activity_id: str) -> dict:
 
 
 @mcp.tool()
+@_uses_provider("tonal")
 def estimate_tonal_workout(blocks: list[dict]) -> dict:
     """Estimate duration and set count for a candidate Tonal workout (a list of exercise blocks) without pushing it to the machine."""
     data_dir = _db_path().parent
@@ -1011,6 +1068,7 @@ def estimate_tonal_workout(blocks: list[dict]) -> dict:
 
 
 @mcp.tool()
+@_uses_provider("tonal")
 def create_tonal_workout(title: str, blocks: list[dict]) -> dict:
     """Push a new workout onto the athlete's Tonal machine. Call estimate_tonal_workout first and confirm with the athlete before creating."""
     data_dir = _db_path().parent
@@ -1032,6 +1090,7 @@ def create_tonal_workout(title: str, blocks: list[dict]) -> dict:
 
 
 @mcp.tool()
+@_uses_provider("tonal")
 def delete_tonal_workout(workout_id: str) -> bool:
     """Delete a workout from the athlete's Tonal account by workout_id."""
     data_dir = _db_path().parent

@@ -15,6 +15,7 @@ from core.providers.mi_fitness import MiFitnessAuthError, MiFitnessProvider
 from core.providers.strava import StravaAuthError, StravaProvider
 from core.providers.tonal import TonalProvider
 from core.providers.tonal_client import TonalAuthError
+from core.scheduler.locks import provider_lock
 from core.scheduler.sync import sync_all_metrics
 from core.security.credentials import CredentialStore
 from core.storage.db import connect
@@ -107,23 +108,25 @@ def _run_provider_sync(
 
 @contextmanager
 def _isolated_sync(db_path: Path, source: str) -> Iterator[sqlite3.Connection]:
-    """Opens a connection for one provider's turn in a sync pass. An
-    unexpected failure (a rate limit, a network error, a bug) is logged and
-    recorded against that provider instead of escaping, so the providers
-    after it still sync. Only the exception's type is stored: the dashboard
-    shows this text, and the message may contain account details."""
-    conn = connect(db_path)
-    try:
-        yield conn
-    except Exception as exc:
-        logger.exception("%s sync failed", source)
+    """Opens a connection for one provider's turn in a sync pass, once no MCP
+    tool is using that provider. An unexpected failure (a rate limit, a network
+    error, a bug) is logged and recorded against that provider instead of
+    escaping, so the providers after it still sync. Only the exception's type
+    is stored: the dashboard shows this text, and the message may contain
+    account details."""
+    with provider_lock(source):
+        conn = connect(db_path)
         try:
-            conn.rollback()
-            record_sync_run(conn, source, auth_error=f"Sync failed ({type(exc).__name__}). See the server log.")
-        except sqlite3.Error:  # e.g. the database is locked, which may be what failed above
-            logger.exception("could not record the %s sync failure", source)
-    finally:
-        conn.close()
+            yield conn
+        except Exception as exc:
+            logger.exception("%s sync failed", source)
+            try:
+                conn.rollback()
+                record_sync_run(conn, source, auth_error=f"Sync failed ({type(exc).__name__}). See the server log.")
+            except sqlite3.Error:  # e.g. the database is locked, which may be what failed above
+                logger.exception("could not record the %s sync failure", source)
+        finally:
+            conn.close()
 
 
 def perform_sync_pass(

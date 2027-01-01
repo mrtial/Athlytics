@@ -1,6 +1,6 @@
 import os
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from functools import lru_cache
 from pathlib import Path
 
@@ -12,11 +12,13 @@ import httpx
 from markupsafe import Markup
 
 from app.db import ensure_app_schema
+from app.login_throttle import LoginThrottle
 from core.config import get_or_create_secret_key
 from core.providers.tonal_client import TonalClient
 from core.security.credentials import CredentialStore
 from core.storage.db import connect
 
+from app.remote import RemoteConfig, apply_admin_credentials, load_remote_config
 from app.sync import BackgroundSyncScheduler, perform_sync_pass
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -53,7 +55,7 @@ def feather_icon(name: str, cls: str = "") -> Markup:
 TEMPLATES.env.globals["feather_icon"] = feather_icon
 
 
-def create_app(data_dir: Path) -> FastAPI:
+def create_app(data_dir: Path, remote: RemoteConfig | None = None) -> FastAPI:
     data_dir = Path(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
 
@@ -67,7 +69,11 @@ def create_app(data_dir: Path) -> FastAPI:
 
     conn = connect(db_path)
     ensure_app_schema(conn)
-    conn.close()
+    try:
+        if remote is not None:
+            apply_admin_credentials(conn, remote)
+    finally:
+        conn.close()
 
     secret_key = get_or_create_secret_key(env_path)
     credential_store = CredentialStore(secret_key, credentials_path)
@@ -103,13 +109,25 @@ def create_app(data_dir: Path) -> FastAPI:
 
     scheduler = BackgroundSyncScheduler(sync_fn)
 
+    mcp_route, mcp_lifetime = None, nullcontext
+    if remote is not None:
+        from app.body_limit import AnonymousBodyLimit
+        from app.mcp_http import build_mcp_route
+
+        mcp_route, mcp_sessions = build_mcp_route(remote.mcp_api_key)
+        mcp_lifetime = mcp_sessions.run
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.sync_scheduler.start()
-        yield
+        async with mcp_lifetime():
+            yield
         app.state.sync_scheduler.stop()
 
     app = FastAPI(lifespan=lifespan)
+    if mcp_route is not None:
+        app.router.routes.append(mcp_route)
+        app.add_middleware(AnonymousBodyLimit)
     app.state.data_dir = data_dir
     app.state.db_path = db_path
     app.state.credential_store = credential_store
@@ -132,7 +150,11 @@ def create_app(data_dir: Path) -> FastAPI:
     # tests can inject a stub TonalClient instead of hitting the real Tonal
     # API during connect validation (app.data_sources.connect_tonal).
     app.state.tonal_client_factory = TonalClient
-    app.state.secure_cookies = os.environ.get("ATHLYTICS_SECURE_COOKIES", "false").lower() == "true"
+    app.state.remote = remote
+    app.state.login_throttle = LoginThrottle() if remote is not None else None
+    app.state.secure_cookies = (
+        remote is not None or os.environ.get("ATHLYTICS_SECURE_COOKIES", "false").lower() == "true"
+    )
 
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 
@@ -184,4 +206,5 @@ def create_production_app() -> FastAPI:
     `./data` directory in whatever cwd happens to be active when pytest
     (or anything else) imports this module.
     """
-    return create_app(data_dir_from_env())
+    data_dir = data_dir_from_env()
+    return create_app(data_dir, remote=load_remote_config(os.environ, data_dir))

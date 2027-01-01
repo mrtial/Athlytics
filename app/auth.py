@@ -70,6 +70,21 @@ def create_admin_without_password(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def set_admin_password(conn: sqlite3.Connection, username: str, password: str) -> None:
+    """Creates the admin or replaces its username and password, and ends every
+    session: whoever was signed in before may not know the new password."""
+    password_hash, salt = hash_password(password)
+    conn.execute(
+        "INSERT INTO admin_user (id, username, password_hash, salt, password_protected, created_at) "
+        "VALUES (1, ?, ?, ?, 1, ?) "
+        "ON CONFLICT(id) DO UPDATE SET username = excluded.username, password_hash = excluded.password_hash, "
+        "salt = excluded.salt, password_protected = 1",
+        (username, password_hash, salt, datetime.now(timezone.utc).isoformat()),
+    )
+    conn.execute("DELETE FROM session")
+    conn.commit()
+
+
 def get_admin(conn: sqlite3.Connection) -> AdminUser | None:
     row = conn.execute(
         "SELECT username, password_hash, salt, password_protected, created_at FROM admin_user WHERE id = 1"
