@@ -73,7 +73,7 @@ Then open **[http://localhost:8000](http://localhost:8000)** to create your acco
 
 You'll get a private dashboard at your own `fly.dev` address, and Athlytics in Claude on any device.
 
-Before you choose this, know that your health data and wearable logins will be on a server on the internet, protected by a password and a key. You need a payment card, and if you use more than $5 in a month, Fly bills you for the whole month.
+Before you choose this, know that your health data and wearable logins will be on a server on the internet, protected by a password and a key. You also need a payment card. If your total for the month is $5 or less, you pay nothing. If it's more, you pay all of it: $6 of usage costs $6, not $1.
 
 **➡️ [Set it up in nine steps](docs/deploy-to-fly.md)**
 

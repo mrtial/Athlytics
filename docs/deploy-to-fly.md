@@ -8,7 +8,7 @@ Moving an install you already have? Start with [Move an existing install](self-h
 
 - **Your health data and wearable logins will be on a server on the internet.** You control it, and it's protected by a password and a key.
 - **Anyone who has the key can read and change your data.** Treat it like a password.
-- **If you go over $5 of usage in a month, Fly bills you for the whole month,** not just the extra. The setup below is expected to use about $3.84. Prices are from January 2027, so check [Fly's pricing](https://fly.io/docs/about/pricing/) first.
+- **Fly is free only up to $5 of usage a month.** If your total for the month is $5 or less, you pay nothing. If it's more, you pay all of it: $6 of usage costs $6, not $1. The setup below is expected to use about $3.84. Prices are from January 2027, so check [Fly's pricing](https://fly.io/docs/about/pricing/) first.
 
 Everywhere you see `your-app-name`, use the name you choose in step 3. On Windows, use [WSL](https://learn.microsoft.com/windows/wsl/install) and follow the Linux instructions.
 

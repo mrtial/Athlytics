@@ -95,7 +95,7 @@ Once you're sure everything is there, delete the old volume with `fly volumes de
 
 ## Check your costs
 
-The setup in [the nine steps](deploy-to-fly.md) is expected to use about **$3.84 a month**: $3.69 for the machine and $0.15 for 1 GB of storage (January 2027 prices). Fly's Free plan covers up to $5. Above that, Fly bills the whole month.
+The setup in [the nine steps](deploy-to-fly.md) is expected to use about **$3.84 a month**: $3.69 for the machine and $0.15 for 1 GB of storage (January 2027 prices). If your total for the month is $5 or less, you pay nothing. If it's more, you pay all of it: $6 of usage costs $6, not $1. Going over also moves you from Fly's Free plan to its paid Developer plan.
 
 - **Your usage so far:** open Billing in the [Fly dashboard](https://fly.io/dashboard). Set a spend alert there too. An alert emails you but doesn't stop the spending.
 - **You should have one machine:**

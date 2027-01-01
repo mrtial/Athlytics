@@ -71,6 +71,13 @@ def test_readme_sends_hosting_readers_to_the_setup_guide():
     assert not [c for c in _commands(README.read_text()) if c.startswith("fly ")]
 
 
+@pytest.mark.parametrize("doc", [README, SETUP, GUIDE], ids=lambda path: path.name)
+def test_docs_explain_what_going_over_the_free_amount_costs(doc):
+    # "Fly bills the whole month" alone left readers asking what they'd pay.
+    text = doc.read_text()
+    assert "$5 or less" in text and "$6 of usage costs $6, not $1" in text
+
+
 def test_setup_guide_has_nine_steps_in_order():
     steps = re.findall(r"^## Step (\d+)\b", SETUP.read_text(), re.MULTILINE)
     assert steps == [str(n) for n in range(1, 10)]
