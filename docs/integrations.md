@@ -121,6 +121,12 @@ You can build a simple iOS Shortcut that exports your health data and pushes it 
 2. AirDrop or transfer the `export.zip` file to your computer.
 3. Upload it in Athlytics under **Settings → Connections → Apple Health**.
 
+### Several devices writing to Apple Health
+
+When an export contains records from more than one device or app (iPhone, Watch, Garmin Connect, Oura…), time they both cover counts once: for steps and exercise minutes the source with the higher rate wins each overlapping stretch, and sleep, mindful minutes and stand hours count the time or hours covered by any of them. Time only one source covers always counts. This approximates the Health app's own merging, which follows your source priority list, so totals can differ slightly from what the Health app shows.
+
+Earlier versions added overlapping sources together. Uploading a fresh full export replaces the stored totals for every day it contains.
+
 ---
 
 ## 📱 Mi Fitness (Xiaomi / Amazfit)

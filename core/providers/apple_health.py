@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import zipfile
 import xml.etree.ElementTree as ET
-from datetime import date, datetime, time, timezone
+from array import array
+from datetime import date, datetime, time, timedelta, timezone
 from io import BytesIO
-from typing import Iterator
+from typing import Iterable, Iterator
 
 from core.storage.models import MetricReading
 
@@ -41,6 +42,10 @@ HK_QUANTITY_MAP: dict[str, tuple[str, str, str]] = {
     "HKQuantityTypeIdentifierAppleWalkingSteadiness": ("walking_steadiness", "percent", "mean"),
     "HKQuantityTypeIdentifierAppleExerciseTime": ("exercise_minutes", "min", "sum"),
 }
+
+
+def _parse_aware(value: str) -> datetime:
+    return datetime.strptime(value, APPLE_HEALTH_TIMESTAMP_FMT)
 
 
 def parse_apple_health_timestamp(value: str) -> datetime:
@@ -75,6 +80,86 @@ def aggregate_daily(readings_by_day: dict[date, list[float]], aggregation: str) 
     raise ValueError(f"unknown aggregation: {aggregation!r}")
 
 
+def count_overlaps_once(samples_by_source: dict[str | None, array]) -> list[float]:
+    """One day's samples of a cumulative type, reduced to the values to sum.
+
+    Every device and app writing to Apple Health logs the same walk again,
+    so wherever records from different sources overlap in time only the
+    source with the highest rate (value per second) counts for that stretch.
+    This approximates Apple's own merging, which follows the user's source
+    priority list; the records here carry no such ranking. Records from one
+    source always add up.
+
+    samples_by_source: sourceName -> flat (start, end, value) triples, times
+    in epoch seconds.
+    """
+    if len(samples_by_source) == 1:
+        # Nothing to resolve; returning the raw values keeps a single-source
+        # day's total free of any rate * time rounding.
+        (samples,) = samples_by_source.values()
+        return list(samples[2::3])
+
+    counted: list[float] = []
+    instants: dict[float, dict[str | None, float]] = {}
+    records: list[tuple[str | None, float, float]] = []  # source, duration, value
+    events: list[tuple[float, int, int]] = []  # time, 0 = end / 1 = start, index into records
+    for source, samples in samples_by_source.items():
+        for start, end, value in zip(samples[::3], samples[1::3], samples[2::3]):
+            if end <= start:
+                at_instant = instants.setdefault(start, {})
+                at_instant[source] = at_instant.get(source, 0.0) + value
+                continue
+            events.append((start, 1, len(records)))
+            events.append((end, 0, len(records)))
+            records.append((source, end - start, value))
+    events.sort()
+
+    # A zero-length record has no rate to compare. It takes no time away from
+    # a record that spans it, so both count; only another source's record at
+    # the very same instant competes with it.
+    counted.extend(max(by_source.values()) for by_source in instants.values())
+
+    # Sweep through the day keeping, per source, the seconds it has led so
+    # far. A record then counts for the share of its duration its source led,
+    # read off as a difference between two points, so the work stays
+    # proportional to the number of records however many of them overlap.
+    led_seconds = dict.fromkeys(samples_by_source, 0.0)
+    led_at_start = [0.0] * len(records)
+    open_records: dict[str | None, int] = {}
+    rates: dict[str | None, float] = {}
+    previous = 0.0
+    for moment, is_start, index in events:
+        if rates and moment > previous:
+            led_seconds[max(rates, key=rates.__getitem__)] += moment - previous
+        previous = moment
+
+        source, duration, value = records[index]
+        if is_start:
+            led_at_start[index] = led_seconds[source]
+            open_records[source] = open_records.get(source, 0) + 1
+            rates[source] = rates.get(source, 0.0) + value / duration
+            continue
+        # Multiply before dividing: whole steps over whole seconds stay exact.
+        counted.append(value * (led_seconds[source] - led_at_start[index]) / duration)
+        open_records[source] -= 1
+        if open_records[source]:
+            rates[source] -= value / duration
+        else:
+            del rates[source]  # not "-=", which could leave a rounding residue leading an empty stretch
+    return counted
+
+
+def _union_length(intervals: Iterable[tuple[datetime, datetime]], unit: timedelta) -> float:
+    """Time covered by at least one of the intervals, in the given unit."""
+    total = 0.0
+    covered_until = datetime.min
+    for start, end in sorted(intervals):
+        if end > covered_until:
+            total += (end - max(start, covered_until)) / unit
+            covered_until = end
+    return total
+
+
 SLEEP_ASLEEP_VALUES: set[str] = {
     "HKCategoryValueSleepAnalysisAsleepCore",
     "HKCategoryValueSleepAnalysisAsleepDeep",
@@ -90,31 +175,31 @@ def aggregate_sleep_hours(stage_records: list[tuple[str, datetime, datetime, dat
     -- local_end_date is endDate's calendar date in the source's own
     timezone (not UTC-derived), used for bucketing so a night's sleep is
     attributed to the correct local morning it ends. Only Asleep* stages
-    count; Awake/InBed are excluded."""
-    hours_by_day: dict[date, float] = {}
+    count; Awake/InBed are excluded. Time that several records cover (a
+    watch and a ring both tracking the night) counts once."""
+    asleep_by_day: dict[date, list[tuple[datetime, datetime]]] = {}
     for value, start, end, local_end_date in stage_records:
         if value not in SLEEP_ASLEEP_VALUES:
             continue
-        duration_hours = (end - start).total_seconds() / 3600
-        hours_by_day[local_end_date] = hours_by_day.get(local_end_date, 0.0) + duration_hours
-    return hours_by_day
+        asleep_by_day.setdefault(local_end_date, []).append((start, end))
+    return {day: _union_length(intervals, timedelta(hours=1)) for day, intervals in asleep_by_day.items()}
 
 
 def aggregate_mindful_minutes(session_records: list[tuple[datetime, datetime, date]]) -> dict[date, float]:
     """session_records: (startDate, endDate, local_start_date) per
     HKCategoryTypeIdentifierMindfulSession record. Bucketed by
-    local_start_date (the source's own timezone), not a UTC-derived date."""
-    minutes_by_day: dict[date, float] = {}
+    local_start_date (the source's own timezone), not a UTC-derived date.
+    Time that several sessions cover counts once."""
+    sessions_by_day: dict[date, list[tuple[datetime, datetime]]] = {}
     for start, end, local_start_date in session_records:
-        duration_minutes = (end - start).total_seconds() / 60
-        minutes_by_day[local_start_date] = minutes_by_day.get(local_start_date, 0.0) + duration_minutes
-    return minutes_by_day
+        sessions_by_day.setdefault(local_start_date, []).append((start, end))
+    return {day: _union_length(intervals, timedelta(minutes=1)) for day, intervals in sessions_by_day.items()}
 
 
 def aggregate_stand_hours(stand_records: list[tuple[str, date]]) -> dict[date, float]:
-    """stand_records: (category value, local_start_date) per
-    HKCategoryTypeIdentifierAppleStandHour record. Counts only hours
-    marked Stood (not Idle)."""
+    """stand_records: (category value, local_start_date), one per distinct
+    hour and value -- the caller drops repeats, since these tuples no longer
+    say which hour they are. Counts only hours marked Stood (not Idle)."""
     counts_by_day: dict[date, float] = {}
     for value, local_day in stand_records:
         if value != STAND_HOUR_STOOD_VALUE:
@@ -157,9 +242,12 @@ class AppleHealthProvider:
         xml_bytes = self._extract_export_xml(payload)
 
         quantity_samples: dict[str, dict[date, list[float]]] = {}
+        # Flat arrays rather than a tuple per record: step counts are the
+        # bulk of a years-long export.
+        cumulative_samples: dict[str, dict[date, dict[str | None, array]]] = {}
         sleep_stage_records: list[tuple[str, datetime, datetime, date]] = []
         mindful_records: list[tuple[datetime, datetime, date]] = []
-        stand_records: list[tuple[str, date]] = []
+        stand_hours: dict[tuple[str, datetime], date] = {}
 
         for _, elem in ET.iterparse(BytesIO(xml_bytes), events=("end",)):
             if elem.tag != "Record":
@@ -169,10 +257,20 @@ class AppleHealthProvider:
             record_type = elem.get("type")
 
             if record_type in HK_QUANTITY_MAP:
-                metric_type, _, _ = HK_QUANTITY_MAP[record_type]
-                local_day = apple_health_local_date(elem.get("startDate"))
+                metric_type, _, aggregation = HK_QUANTITY_MAP[record_type]
                 value = float(elem.get("value"))
-                quantity_samples.setdefault(metric_type, {}).setdefault(local_day, []).append(value)
+                if aggregation == "sum":
+                    start = _parse_aware(elem.get("startDate"))
+                    end = _parse_aware(elem.get("endDate"))
+                    (
+                        cumulative_samples.setdefault(metric_type, {})
+                        .setdefault(start.date(), {})
+                        .setdefault(elem.get("sourceName"), array("d"))
+                        .extend((start.timestamp(), end.timestamp(), value))
+                    )
+                else:
+                    local_day = apple_health_local_date(elem.get("startDate"))
+                    quantity_samples.setdefault(metric_type, {}).setdefault(local_day, []).append(value)
             elif record_type == SLEEP_TYPE:
                 start = parse_apple_health_timestamp(elem.get("startDate"))
                 end = parse_apple_health_timestamp(elem.get("endDate"))
@@ -184,11 +282,19 @@ class AppleHealthProvider:
                 local_start_date = apple_health_local_date(elem.get("startDate"))
                 mindful_records.append((start, end, local_start_date))
             elif record_type == STAND_HOUR_TYPE:
-                local_start_date = apple_health_local_date(elem.get("startDate"))
-                stand_records.append((elem.get("value"), local_start_date))
+                start = _parse_aware(elem.get("startDate"))
+                # Aware datetimes compare by instant, so the repeated hour
+                # when clocks go back stays two hours.
+                hour = start.replace(minute=0, second=0)
+                stand_hours.setdefault((elem.get("value"), hour), start.date())
             # else: unrecognized type -- skip silently, expected for a real export.
 
             elem.clear()
+
+        for metric_type, sources_by_day in cumulative_samples.items():
+            quantity_samples[metric_type] = {
+                day: count_overlaps_once(samples_by_source) for day, samples_by_source in sources_by_day.items()
+            }
 
         for metric_type, samples_by_day in quantity_samples.items():
             aggregation = next(agg for mt, _, agg in HK_QUANTITY_MAP.values() if mt == metric_type)
@@ -215,7 +321,8 @@ class AppleHealthProvider:
                 value=minutes, unit=_MINDFUL_UNIT,
             )
 
-        for day, count in aggregate_stand_hours(stand_records).items():
+        stood = [(value, day) for (value, _), day in stand_hours.items()]
+        for day, count in aggregate_stand_hours(stood).items():
             yield MetricReading(
                 source=SOURCE, metric_type="stand_hours", timestamp=datetime.combine(day, time.min),
                 value=count, unit=_STAND_HOUR_UNIT,
