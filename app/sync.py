@@ -117,8 +117,11 @@ def _isolated_sync(db_path: Path, source: str) -> Iterator[sqlite3.Connection]:
         yield conn
     except Exception as exc:
         logger.exception("%s sync failed", source)
-        conn.rollback()
-        record_sync_run(conn, source, auth_error=f"Sync failed ({type(exc).__name__}). See the server log.")
+        try:
+            conn.rollback()
+            record_sync_run(conn, source, auth_error=f"Sync failed ({type(exc).__name__}). See the server log.")
+        except sqlite3.Error:  # e.g. the database is locked, which may be what failed above
+            logger.exception("could not record the %s sync failure", source)
     finally:
         conn.close()
 

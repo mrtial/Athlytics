@@ -810,3 +810,30 @@ def test_failure_after_login_is_recorded_and_next_provider_still_runs(garmin_and
     conn = connect(db_path)
     assert get_sync_status(conn, "half-written")["last_run_at"] is None
     conn.close()
+
+
+def test_next_provider_still_runs_when_the_failure_cannot_be_recorded(garmin_and_tonal, tmp_path, monkeypatch):
+    import sqlite3
+
+    import app.sync
+
+    db_path, garmin_store, tonal_store = garmin_and_tonal
+
+    def _locked_for_garmin(conn, source, auth_error, _real=app.sync.record_sync_run):
+        if source == "garmin":
+            raise sqlite3.OperationalError("database is locked")
+        _real(conn, source, auth_error)
+
+    monkeypatch.setattr("app.sync.record_sync_run", _locked_for_garmin)
+
+    def _failing_client(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    perform_sync_pass(
+        db_path, garmin_store, tmp_path / "garmin_tokens",
+        garmin_client_factory=_failing_client, tonal_credential_store=tonal_store,
+    )
+
+    conn = connect(db_path)
+    assert get_sync_status(conn, "tonal")["last_run_at"] is not None
+    conn.close()
