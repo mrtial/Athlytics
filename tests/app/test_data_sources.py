@@ -869,3 +869,31 @@ def test_strava_import_route_returns_400_when_no_activities_in_file(client):
     )
 
     assert response.status_code == 400
+
+
+def test_reimporting_an_apple_health_export_replaces_previously_stored_totals(tmp_path):
+    # Totals stored before overlapping sources were merged are corrected by
+    # importing the same export again, rather than gaining a second row.
+    from app.data_sources import import_apple_health
+    from core.storage.db import connect
+    from core.storage import repository
+    from core.storage.models import MetricReading
+    from datetime import date, datetime
+
+    conn = connect(tmp_path / "test.db")
+    repository.upsert_readings(
+        conn, [MetricReading("apple_health", "steps", datetime(2026, 1, 1), 15500.0, "count")]
+    )
+    xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+<HealthData>
+  <Record type="HKQuantityTypeIdentifierStepCount" sourceName="Connect" unit="count" startDate="2026-01-01 08:00:00 -0500" endDate="2026-01-01 20:00:00 -0500" value="8000"/>
+  <Record type="HKQuantityTypeIdentifierStepCount" sourceName="Oura" unit="count" startDate="2026-01-01 08:00:00 -0500" endDate="2026-01-01 20:00:00 -0500" value="7500"/>
+</HealthData>"""
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("apple_health_export/export.xml", xml)
+
+    import_apple_health(conn, buf.getvalue())
+
+    readings = repository.get_readings(conn, "steps", date(2026, 1, 1), date(2026, 1, 1))
+    assert [r.value for r in readings] == [8000.0]
