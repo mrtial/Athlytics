@@ -12,7 +12,7 @@
       </div>
 
       {% if error %}
-      <div class="error-banner">{{ error }}</div>
+      <div class="error-banner" role="alert">{{ error }}</div>
       {% endif %}
 
       <form method="post" action="/api/data-sources/garmin/mfa">
@@ -26,6 +26,10 @@
           <span>⚡</span>
         </button>
       </form>
+
+      <p style="margin: 1rem 0 0; text-align: center; font-size: 0.8rem;">
+        <a href="{{ start_over_url }}" style="color: var(--fg-muted);">Start over with a new code</a>
+      </p>
 
       <div style="margin-top: 1.5rem; padding: 0.85rem 1rem; background: var(--surface-secondary); border-radius: var(--radius-md); border: 1px solid var(--border); font-size: 0.78rem; color: var(--fg-muted); display: flex; align-items: center; gap: 0.5rem;">
         <span>🔒</span>

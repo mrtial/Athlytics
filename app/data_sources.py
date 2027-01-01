@@ -1,21 +1,69 @@
+import logging
+import re
 from collections import defaultdict
 from datetime import date, datetime, time
 from pathlib import Path
 from typing import Callable
 
-from garminconnect import Garmin
+from garminconnect import Garmin, GarminConnectConnectionError, GarminConnectTooManyRequestsError
 
+from app.connect_errors import ConnectError
 from core.providers.apple_health import SOURCE as APPLE_HEALTH_SOURCE
 from core.providers.apple_health import METRIC_TYPE_UNITS, AppleHealthProvider
-from core.providers.garmin import GarminProvider
+from core.providers.base import RateLimitError
+from core.providers.garmin import GarminAuthError, GarminMfaRequired, GarminProvider, complete_garmin_mfa
 from core.providers.registry import PROVIDER_REGISTRY
 from core.providers.strava_export import StravaExportProvider
-from core.providers.tonal_client import TonalClient
+from core.providers.tonal_client import TonalAuthError, TonalClient
 from core.security.credentials import CredentialStore
 from core.storage import repository
 from core.storage.models import MetricReading
 
+logger = logging.getLogger(__name__)
+
 SUPPORTED_PROVIDERS = {p.id for p in PROVIDER_REGISTRY if p.flow_type == "credentials_form"}
+
+
+class _UnsavedCredentials:
+    """Stands in for a CredentialStore while a login is being tried, so a
+    login that fails never reaches disk or replaces one that works."""
+
+    def __init__(self, credentials: dict[str, str]):
+        self._credentials = credentials
+
+    def load(self) -> dict[str, str]:
+        return dict(self._credentials)
+
+    def save(self, credentials: dict[str, str]) -> None:
+        self._credentials = dict(credentials)
+
+
+# Text in garminconnect's authentication errors that means Garmin never judged
+# the login or code.
+_GARMIN_OUTAGE_SIGNS = (
+    "connection error",
+    "non-JSON",
+    "'status-code': '5",
+    "JWT_WEB",
+    "missing",  # a page or ticket the library expected
+    "Failed to retrieve",  # a saved session loaded, but Garmin wouldn't use it
+    "Invalid profile data",
+    "Invalid user settings",
+)
+
+
+def _garmin_error(exc: Exception, auth_code: str) -> ConnectError:
+    logger.warning("Garmin login failed: %s", type(exc).__name__)
+    # garminconnect often hides the real cause in its text: a rate limit can
+    # arrive as a connection error, and an outage as an authentication error.
+    text = str(exc)
+    if "responseStatus" in text:  # Garmin itself answered that the code is wrong
+        return ConnectError(auth_code)
+    if isinstance(exc, GarminConnectTooManyRequestsError) or re.search(r"\b429\b", text):
+        return ConnectError("garmin_blocked")
+    if isinstance(exc, GarminAuthError) and not any(sign in text for sign in _GARMIN_OUTAGE_SIGNS):
+        return ConnectError(auth_code)
+    return ConnectError("garmin_unavailable")
 
 
 def connect_garmin(
@@ -25,12 +73,39 @@ def connect_garmin(
     password: str,
     garmin_client_factory: Callable[..., Garmin] = Garmin,
 ) -> None:
-    """Save the given Garmin credentials, then validate them by actually
-    constructing a GarminProvider (a real login). Raises GarminAuthError
-    (bad credentials, MFA required) if validation fails.
+    """Log in to Garmin, and save the credentials only if that works. Raises
+    GarminMfaRequired if Garmin wants a code (finish with finish_garmin_mfa),
+    or ConnectError if the login fails. Nothing is saved in either case.
     """
+    credentials = {"email": email, "password": password}
+    try:
+        GarminProvider(
+            _UnsavedCredentials(credentials), token_cache_dir, garmin_client_factory=garmin_client_factory
+        )
+    except GarminMfaRequired:
+        raise
+    except (GarminAuthError, GarminConnectTooManyRequestsError, GarminConnectConnectionError) as exc:
+        raise _garmin_error(exc, "garmin_login") from exc
+    credential_store.save(credentials)
+
+
+def finish_garmin_mfa(
+    credential_store: CredentialStore,
+    token_cache_dir: Path,
+    email: str,
+    password: str,
+    client: Garmin,
+    client_state: object,
+    mfa_code: str,
+) -> None:
+    """Finish a login that stopped for a code, then save its credentials.
+    Raises ConnectError if the code or the login fails."""
+    try:
+        complete_garmin_mfa(client, client_state, mfa_code, token_cache_dir)
+    # Unlike login(), resume_login() lets network and parsing errors through.
+    except Exception as exc:
+        raise _garmin_error(exc, "garmin_code") from exc
     credential_store.save({"email": email, "password": password})
-    GarminProvider(credential_store, token_cache_dir, garmin_client_factory=garmin_client_factory)
 
 
 def connect_tonal(
@@ -39,15 +114,25 @@ def connect_tonal(
     password: str,
     tonal_client_factory: Callable[..., TonalClient] = TonalClient,
 ) -> None:
-    """Save the given Tonal credentials, then validate them by actually
-    constructing a TonalClient (a real login) and reading its user_id (an
-    additional real API call -- TonalClient's constructor alone only forces
-    a login when its cached token is missing/expired, e.g. right after
-    credential_store.save() above; user_id confirms the account is fully
-    usable). Raises TonalAuthError (bad credentials) if validation fails.
-    """
-    credential_store.save({"email": email, "password": password})
-    tonal_client_factory(credential_store).user_id
+    """Log in to Tonal, and save the credentials (with the session the client
+    stored beside them) only if that works. Reading user_id makes a real API
+    call, which confirms the account is usable. Raises ConnectError if any of
+    it fails."""
+    unsaved = _UnsavedCredentials({"email": email, "password": password})
+    try:
+        tonal_client_factory(unsaved).user_id
+    # Anything else is an outage or an answer the client can't read, such as a
+    # maintenance page.
+    except Exception as exc:
+        logger.warning("Tonal login failed: %s", type(exc).__name__)
+        if isinstance(exc, TonalAuthError):
+            code = "tonal_login"
+        elif isinstance(exc, RateLimitError):
+            code = "tonal_blocked"
+        else:
+            code = "tonal_unavailable"
+        raise ConnectError(code) from exc
+    credential_store.save(unsaved.load())
 
 
 def import_apple_health(conn, payload: bytes, batch_size: int = 500) -> dict[str, str]:

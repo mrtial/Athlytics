@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
 
 from app.auth import create_admin, create_admin_without_password
+from app.connect_errors import connect_error_context
 from app.dependencies import get_conn, onboarding_progress, require_admin_page
 from app.qr import apple_health_shortcut_qr_svg
 from app.session import SESSION_COOKIE_NAME, SESSION_LIFETIME, create_session
@@ -204,7 +205,7 @@ def onboarding_theme_submit(
 
 
 @router.get("/onboarding/connect")
-def onboarding_connect_form(request: Request, conn=Depends(require_admin_page)):
+def onboarding_connect_form(request: Request, connect_error: str | None = None, conn=Depends(require_admin_page)):
     templates = request.app.state.templates
     theme = get_theme(conn) or DEFAULT_THEME
     skin = get_skin(conn) or DEFAULT_SKIN
@@ -235,7 +236,7 @@ def onboarding_connect_form(request: Request, conn=Depends(require_admin_page)):
         request=request,
         name="onboarding_connect.html",
         context={
-            "error": None,
+            **connect_error_context(connect_error),
             "theme": theme,
             "skin": skin,
             "providers": providers,
@@ -258,8 +259,9 @@ def onboarding_connect_form(request: Request, conn=Depends(require_admin_page)):
 
 
 @router.get("/onboarding/connect/mfa")
-def onboarding_connect_mfa_form(request: Request, conn=Depends(require_admin_page)):
-    if not request.app.state.pending_garmin_mfa:
+def onboarding_connect_mfa_form(request: Request, connect_error: str | None = None, conn=Depends(require_admin_page)):
+    pending = request.app.state.pending_garmin_mfa
+    if not pending:
         return RedirectResponse(url="/onboarding/connect", status_code=303)
     templates = request.app.state.templates
     theme = get_theme(conn) or DEFAULT_THEME
@@ -268,7 +270,8 @@ def onboarding_connect_mfa_form(request: Request, conn=Depends(require_admin_pag
         request=request,
         name="onboarding_mfa.html",
         context={
-            "error": None,
+            **connect_error_context(connect_error),
+            "start_over_url": pending["page"],
             "theme": theme,
             "skin": skin,
             "onboarding_steps": onboarding_progress(conn, request.app.state, "connect"),

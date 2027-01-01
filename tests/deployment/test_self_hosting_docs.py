@@ -176,7 +176,17 @@ def test_a_startup_fix_always_ends_with_a_deploy():
 
 
 def test_garmin_rescue_disconnects_before_reconnecting():
-    # The app keeps a refused login and hides the connect form until then.
+    # A source that is still connected hides the connect form and keeps retrying.
     section = GUIDE.read_text().split("## Garmin refuses the login")[1].split("\n## ")[0]
     assert "Disconnect Garmin" in section
     assert section.index("Disconnect Garmin") < section.index("login_garmin.py") < section.index("fly ssh sftp put")
+
+
+@pytest.mark.parametrize("doc", [README, GUIDE], ids=lambda path: path.name)
+def test_docs_describe_the_garmin_errors_the_app_shows(doc):
+    from app.connect_errors import CONNECT_ERRORS
+
+    text = doc.read_text()
+    assert "Internal Server Error" not in text
+    assert "refusing logins" in text and "refusing logins" in CONNECT_ERRORS["garmin_blocked"]
+    assert "couldn't log in to Garmin" in text and "couldn't log in to Garmin" in CONNECT_ERRORS["garmin_unavailable"]

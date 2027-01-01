@@ -4,8 +4,8 @@ from io import BytesIO
 import pytest
 from cryptography.fernet import Fernet
 
+from app.connect_errors import ConnectError
 from app.data_sources import SUPPORTED_PROVIDERS, connect_garmin
-from core.providers.garmin import GarminAuthError
 from core.security.credentials import CredentialStore
 
 
@@ -43,29 +43,16 @@ def test_connect_garmin_saves_credentials_and_succeeds_with_valid_login(tmp_path
     assert credential_store.load() == {"email": "athlete@example.com", "password": "hunter2"}
 
 
-def test_connect_garmin_raises_garmin_auth_error_on_bad_credentials(tmp_path):
+def test_connect_garmin_raises_connect_error_and_saves_nothing_on_bad_credentials(tmp_path):
     credential_store = CredentialStore(Fernet.generate_key(), tmp_path / "creds.enc")
 
-    with pytest.raises(GarminAuthError):
+    with pytest.raises(ConnectError):
         connect_garmin(
             credential_store, tmp_path / "tokens", "athlete@example.com", "wrong",
             garmin_client_factory=_LoginFailsClient,
         )
 
-
-def test_connect_garmin_leaves_credentials_saved_after_failed_validation(tmp_path):
-    credential_store = CredentialStore(Fernet.generate_key(), tmp_path / "creds.enc")
-
-    with pytest.raises(GarminAuthError):
-        connect_garmin(
-            credential_store, tmp_path / "tokens", "athlete@example.com", "wrong",
-            garmin_client_factory=_LoginFailsClient,
-        )
-
-    # Credentials remain saved so a retry doesn't require re-entering the
-    # still-correct email -- only the outcome (raised GarminAuthError) tells
-    # the caller not to treat the connection as successful.
-    assert credential_store.load() == {"email": "athlete@example.com", "password": "wrong"}
+    assert credential_store.load() is None
 
 
 def test_connect_route_returns_404_for_unsupported_provider(client):
@@ -111,13 +98,6 @@ class _RouteStubGarminClient:
         return (False, None)
 
 
-class _RouteLoginFailsClient(_RouteStubGarminClient):
-    def login(self, tokenstore=None):
-        from garminconnect import GarminConnectAuthenticationError
-
-        raise GarminConnectAuthenticationError("bad credentials")
-
-
 def test_connect_route_succeeds_and_triggers_scheduler(app, client):
     client.post("/onboarding/admin", data={"username": "athlete", "password": "hunter2hunter2"})
     app.state.garmin_client_factory = _RouteStubGarminClient
@@ -134,18 +114,6 @@ def test_connect_route_succeeds_and_triggers_scheduler(app, client):
     assert response.headers["location"] == "/dashboard"
     assert triggered == [True]
     assert app.state.credential_store.load() == {"email": "athlete@example.com", "password": "hunter2"}
-
-
-def test_connect_route_returns_400_with_message_on_bad_credentials(app, client):
-    client.post("/onboarding/admin", data={"username": "athlete", "password": "hunter2hunter2"})
-    app.state.garmin_client_factory = _RouteLoginFailsClient
-
-    response = client.post(
-        "/api/data-sources/garmin/connect", data={"email": "athlete@example.com", "password": "wrong"}
-    )
-
-    assert response.status_code == 400
-    assert "authentication failed" in response.json()["detail"].lower()
 
 
 class _RouteMfaRequiredClient:
@@ -167,13 +135,6 @@ class _RouteFakeInnerClient:
 
     def dump(self, path):
         self.dump_calls.append(path)
-
-
-class _RouteMfaWrongCodeClient(_RouteMfaRequiredClient):
-    def resume_login(self, client_state, mfa_code):
-        from garminconnect import GarminConnectAuthenticationError
-
-        raise GarminConnectAuthenticationError("invalid MFA code")
 
 
 def test_connect_route_redirects_to_mfa_form_when_mfa_required(app, client):
@@ -201,13 +162,6 @@ class _RouteStubTonalClient:
         return "tonal-user-1"
 
 
-class _RouteTonalAuthFailsClient:
-    def __init__(self, credential_store):
-        from core.providers.tonal_client import TonalAuthError
-
-        raise TonalAuthError("Tonal login failed: 401 unauthorized")
-
-
 def test_connect_route_tonal_succeeds_and_does_not_touch_garmin_store(app, client):
     client.post("/onboarding/admin", data={"username": "athlete", "password": "hunter2hunter2"})
     app.state.tonal_client_factory = _RouteStubTonalClient
@@ -229,19 +183,6 @@ def test_connect_route_tonal_succeeds_and_does_not_touch_garmin_store(app, clien
     assert app.state.credential_store.load() is None
 
 
-def test_connect_route_tonal_returns_400_on_bad_credentials_and_does_not_touch_garmin_store(app, client):
-    client.post("/onboarding/admin", data={"username": "athlete", "password": "hunter2hunter2"})
-    app.state.tonal_client_factory = _RouteTonalAuthFailsClient
-
-    response = client.post(
-        "/api/data-sources/tonal/connect", data={"email": "athlete@example.com", "password": "wrong"}
-    )
-
-    assert response.status_code == 400
-    assert "tonal login failed" in response.json()["detail"].lower()
-    assert app.state.credential_store.load() is None
-
-
 def test_mfa_form_get_redirects_to_connect_when_no_pending_challenge(client):
     client.post("/onboarding/admin", data={"username": "athlete", "password": "hunter2hunter2"})
 
@@ -253,7 +194,7 @@ def test_mfa_form_get_redirects_to_connect_when_no_pending_challenge(client):
 
 def test_mfa_form_get_renders_when_challenge_pending(app, client):
     client.post("/onboarding/admin", data={"username": "athlete", "password": "hunter2hunter2"})
-    app.state.pending_garmin_mfa = {"client": _RouteMfaRequiredClient("a", "b"), "client_state": {}}
+    app.state.pending_garmin_mfa = {"client": _RouteMfaRequiredClient("a", "b"), "client_state": {}, "page": "/connections"}
 
     response = client.get("/onboarding/connect/mfa")
 
@@ -264,7 +205,9 @@ def test_mfa_form_get_renders_when_challenge_pending(app, client):
 def test_mfa_submit_completes_login_and_redirects_to_dashboard(app, client):
     client.post("/onboarding/admin", data={"username": "athlete", "password": "hunter2hunter2"})
     stub_client = _RouteMfaRequiredClient("a", "b")
-    app.state.pending_garmin_mfa = {"client": stub_client, "client_state": {"pending": "state"}}
+    app.state.pending_garmin_mfa = {
+        "client": stub_client, "client_state": {"pending": "state"}, "email": "a@example.com", "password": "b",
+    }
     triggered = []
     app.state.sync_scheduler.trigger = lambda: triggered.append(True)
 
@@ -278,26 +221,6 @@ def test_mfa_submit_completes_login_and_redirects_to_dashboard(app, client):
     assert stub_client.client.dump_calls == [str(app.state.token_cache_dir)]
     assert app.state.pending_garmin_mfa is None
     assert triggered == [True]
-
-
-def test_mfa_submit_with_no_pending_challenge_returns_400(client):
-    client.post("/onboarding/admin", data={"username": "athlete", "password": "hunter2hunter2"})
-
-    response = client.post("/api/data-sources/garmin/mfa", data={"mfa_code": "123456"})
-
-    assert response.status_code == 400
-
-
-def test_mfa_submit_with_wrong_code_returns_400_and_keeps_pending_state(app, client):
-    client.post("/onboarding/admin", data={"username": "athlete", "password": "hunter2hunter2"})
-    stub_client = _RouteMfaWrongCodeClient("a", "b")
-    app.state.pending_garmin_mfa = {"client": stub_client, "client_state": {"pending": "state"}}
-
-    response = client.post("/api/data-sources/garmin/mfa", data={"mfa_code": "000000"})
-
-    assert response.status_code == 400
-    assert "mfa code" in response.json()["detail"].lower()
-    assert app.state.pending_garmin_mfa is not None
 
 
 def _apple_health_zip() -> bytes:

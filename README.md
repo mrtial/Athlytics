@@ -171,7 +171,7 @@ The first time takes a few minutes. `--ha=false` matters: without it, Fly may cr
 
 Go to `https://your-app-name.fly.dev` and log in with the username and password from step 5. Answer the setup questions, then connect your data sources.
 
-**You should see:** the first sync start after you connect a source. If connecting Garmin shows "Internal Server Error" or an error about logging in, don't keep trying. See [Garmin refuses the login](docs/self-hosting.md#garmin-refuses-the-login).
+**You should see:** the first sync start after you connect a source. If Athlytics says Garmin is refusing logins, or that it couldn't log in to Garmin, don't keep trying. See [Garmin refuses the login](docs/self-hosting.md#garmin-refuses-the-login).
 
 #### Step 8: Connect Claude
 
