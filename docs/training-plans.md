@@ -6,13 +6,13 @@ Athlytics combines sports science principles with the reasoning power of your AI
 
 ## 📋 Table of Contents
 
-1. [Sports Science Principles](#sports-science-principles)
-2. [Building a Training Plan with Your AI Coach](#building-a-training-plan-with-your-ai-coach)
-3. [Training Plan Schema & Dashboard Visualization](#training-plan-schema--dashboard-visualization)
-4. [Adjusting Plans Over Time (Dynamic Adaptation)](#adjusting-plans-over-time-dynamic-adaptation)
-5. [Managing Plan Lifecycle & Status](#managing-plan-lifecycle--status)
-6. [Mobile Access via Shareable Snapshots](#mobile-access-via-shareable-snapshots)
-7. [Interactive AI Coaching Prompt Flows](#interactive-ai-coaching-prompt-flows)
+1. [Sports Science Principles](#-sports-science-principles)
+2. [Building a Training Plan with Your AI Coach](#%EF%B8%8F-building-a-training-plan-with-your-ai-coach)
+3. [Training Plan Schema & Dashboard Visualization](#-training-plan-schema--dashboard-visualization)
+4. [Adjusting Plans Over Time (Dynamic Adaptation)](#-adjusting-plans-over-time-dynamic-adaptation)
+5. [Managing Plan Lifecycle & Status](#%EF%B8%8F-managing-plan-lifecycle--status)
+6. [Mobile Access via Shareable Snapshots](#-mobile-access-via-shareable-snapshots)
+7. [Interactive AI Coaching Prompt Flows](#-interactive-ai-coaching-prompt-flows)
 
 ---
 

@@ -6,15 +6,15 @@ The Athlytics **AI Coach** transforms state-of-the-art AI assistants (Claude, Go
 
 ## 📋 Table of Contents
 
-1. [How the AI Coach Works](#how-the-ai-coach-works)
-2. [Setting Up Your AI Client](#setting-up-your-ai-client)
+1. [How the AI Coach Works](#-how-the-ai-coach-works)
+2. [Setting Up Your AI Client](#%EF%B8%8F-setting-up-your-ai-client)
    - [Claude Desktop](#claude-desktop)
    - [Claude Code](#claude-code)
    - [Google Gemini CLI & Antigravity](#google-gemini-cli--antigravity)
    - [ChatGPT Custom GPTs / Gemini Studio / Cursor](#chatgpt-custom-gpts--gemini-studio--cursor)
-3. [Out-of-the-Box Skills & Playbooks](#out-of-the-box-skills--playbooks)
-4. [MCP Tools & Living Resources Reference](#mcp-tools--living-resources-reference)
-5. [Prompting Your AI Coach (Copy-Paste Examples)](#prompting-your-ai-coach-copy-paste-examples)
+3. [Out-of-the-Box Skills & Playbooks](#-out-of-the-box-skills--playbooks)
+4. [MCP Tools & Living Resources Reference](#%EF%B8%8F-mcp-tools--living-resources-reference)
+5. [Prompting Your AI Coach (Copy-Paste Examples)](#-prompting-your-ai-coach-copy-paste-examples)
 
 ---
 
