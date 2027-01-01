@@ -150,6 +150,15 @@ METRIC_TYPE_UNITS: dict[str, str] = {
 }
 
 
+def _percent_to_0_100(value: float) -> float:
+    """HealthKit's percent unit runs from 0.0 to 1.0 (Apple's
+    HKUnit.percent() docs), and exports write it that way despite labelling
+    it unit="%": 97% SpO2 is value="0.97". Garmin stores the same metric as
+    97.0. A value above 1 is outside HealthKit's range, so some other tool
+    wrote it on a 0-100 scale already."""
+    return value * 100 if value <= 1 else value
+
+
 class AppleHealthProvider:
     name = SOURCE
 
@@ -193,6 +202,10 @@ class AppleHealthProvider:
         for metric_type, samples_by_day in quantity_samples.items():
             aggregation = next(agg for mt, _, agg in HK_QUANTITY_MAP.values() if mt == metric_type)
             unit = next(u for mt, u, _ in HK_QUANTITY_MAP.values() if mt == metric_type)
+            if unit == "percent":
+                samples_by_day = {
+                    day: [_percent_to_0_100(value) for value in values] for day, values in samples_by_day.items()
+                }
             daily_values = aggregate_daily(samples_by_day, aggregation)
             for day, value in daily_values.items():
                 yield MetricReading(
