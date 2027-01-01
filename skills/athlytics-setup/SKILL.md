@@ -16,7 +16,7 @@ You are an AI assistant helping a user maximize their Athlytics platform. This s
 First find out where Athlytics runs:
 
 - **On the user's own computer:** use the `docker exec` setup for their client, below.
-- **Hosted on Fly.io, or they want to use it from their phone:** follow Option B in `README.md` and then `docs/self-hosting.md`. Claude connects to `https://<their app>.fly.dev/mcp` as a custom connector with an API key. Never ask the user to paste the key or password into the chat. Ask them to run the commands that create or show those values themselves.
+- **Hosted on Fly.io, or they want to use it from their phone:** follow `docs/deploy-to-fly.md` and then `docs/self-hosting.md`. Claude connects to `https://<their app>.fly.dev/mcp` as a custom connector with an API key. Never ask the user to paste the key or password into the chat. Ask them to run the commands that create or show those values themselves.
 
 ### Local setup
 

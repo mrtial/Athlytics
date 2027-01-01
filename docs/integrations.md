@@ -6,14 +6,14 @@ Athlytics brings together your wellness, recovery, cardio, and strength training
 
 ## 📋 Table of Contents
 
-1. [Supported Providers Overview](#supported-providers-overview)
-2. [Garmin Connect](#garmin-connect)
-3. [Strava](#strava)
-4. [Apple Health (Manual & iOS Shortcut)](#apple-health-manual--ios-shortcut)
-5. [Mi Fitness (Xiaomi / Amazfit)](#mi-fitness-xiaomi--amazfit)
-6. [Tonal (Smart Cable Home Gym)](#tonal-smart-cable-home-gym)
-7. [Security & Encryption Architecture](#security--encryption-architecture)
-8. [Deduplication & Synchronization Mechanics](#deduplication--synchronization-mechanics)
+1. [Supported Providers Overview](#-supported-providers-overview)
+2. [Garmin Connect](#-garmin-connect)
+3. [Strava](#-strava)
+4. [Apple Health (Manual & iOS Shortcut)](#-apple-health-manual--ios-shortcut)
+5. [Mi Fitness (Xiaomi / Amazfit)](#-mi-fitness-xiaomi--amazfit)
+6. [Tonal (Smart Cable Home Gym)](#%EF%B8%8F-tonal-smart-cable-home-gym)
+7. [Security & Encryption Architecture](#-security--encryption-architecture)
+8. [Deduplication & Synchronization Mechanics](#-deduplication--synchronization-mechanics)
 
 Adding richer per-workout or per-night detail for a provider? See [Provider Detail Data: What to Keep and Why](provider-detail-data.md).
 

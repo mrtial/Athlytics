@@ -6,14 +6,14 @@ This guide walks you through setting up **Athlytics** for local development, run
 
 ## 📋 Table of Contents
 
-1. [Prerequisites](#prerequisites)
-2. [Quickstart with Docker (Recommended)](#quickstart-with-docker-recommended)
-3. [Local Development (Without Docker)](#local-development-without-docker)
-4. [Running the MCP Server](#running-the-mcp-server)
-5. [Database Architecture & Dev Sandbox](#database-architecture--dev-sandbox)
-6. [Testing & Quality Assurance](#testing--quality-assurance)
-7. [Codebase Architecture](#codebase-architecture)
-8. [Contributing Guidelines](#contributing-guidelines)
+1. [Prerequisites](#%EF%B8%8F-prerequisites)
+2. [Quickstart with Docker (Recommended)](#-quickstart-with-docker-recommended)
+3. [Local Development (Without Docker)](#-local-development-without-docker)
+4. [Running the MCP Server](#-running-the-mcp-server)
+5. [Database Architecture & Dev Sandbox](#%EF%B8%8F-database-architecture--dev-sandbox)
+6. [Testing & Quality Assurance](#-testing--quality-assurance)
+7. [Codebase Architecture](#%EF%B8%8F-codebase-architecture)
+8. [Contributing Guidelines](#-contributing-guidelines)
 
 ---
 
@@ -47,7 +47,7 @@ This builds the Docker image from the local `Dockerfile` and starts a container 
   ATHLYTICS_PORT=8001 docker compose up -d --build
   ```
   Or add `ATHLYTICS_PORT=8001` to a `.env` file in the project root.
-- **Hosting on Fly.io**: See the [README walkthrough](../README.md#option-b-host-it-yourself-on-flyio) and the [Self-Hosting Guide](self-hosting.md).
+- **Hosting on Fly.io**: See [Host Athlytics on Fly.io](deploy-to-fly.md) and the [Self-Hosting Guide](self-hosting.md).
 - **Secure Cookies (HTTPS)**: Set `ATHLYTICS_SECURE_COOKIES=true` when running behind a reverse proxy with TLS (e.g. Caddy, Nginx, Cloudflare Tunnel).
 
 ### 3. Container Management
