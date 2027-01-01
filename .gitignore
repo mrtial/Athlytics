@@ -3,9 +3,14 @@ docs/superpowers/
 __pycache__/
 *.egg-info/
 *.db
+*.db-*
+*.sql
 .env
+.env.*
+!.env.example
 *.enc
 .garmin_tokens/
+garmin_tokens/
 .pytest_cache/
 .claude/worktrees
 /seed/

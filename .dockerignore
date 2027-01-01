@@ -11,13 +11,20 @@
 docs/
 tests/fixtures/garmin/
 
-# Health data, credentials and personal settings
+# Health data, credentials and personal settings. SQLite keeps recent rows in
+# -wal/-shm files beside the database.
 data/
 seed/
-.garmin_tokens/
+**/.garmin_tokens/
+**/garmin_tokens/
 **/.env
-**/*.db
+**/.env.*
 **/*.enc
+**/*.db
+**/*.db-*
+**/*.sqlite*
 **/*.sql
-fly.toml
-fly.secrets
+**/*.sql.*
+**/*.zip
+**/fly.toml
+**/fly.secrets
