@@ -20,6 +20,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from app.db import ensure_app_schema
 from app.remote import PUBLIC_URL_VAR
 from core.analytics import Anomaly, Trend, detect_anomalies_for_metrics, get_trend as analytics_get_trend
+from core.errors import UserMessageError
 from core.scheduler.locks import ProviderBusyError, provider_lock
 from core.storage import repository
 from core.storage.db import connect
@@ -54,6 +55,12 @@ logger = logging.getLogger(__name__)
 mcp = MCPServer("Athlytics")
 
 
+class VisibleError(ToolError, ValueError):
+    """A tool failure to explain to Claude. The library shows the text of a
+    ToolError and hides that of any other exception, so raise this for bad
+    input or a missing connection, never with text from a provider."""
+
+
 def _db_path() -> Path:
     return Path(os.environ.get(DB_PATH_ENV_VAR, str(DEFAULT_DB_PATH)))
 
@@ -70,10 +77,11 @@ def _uses_provider(source: str):
                 with provider_lock(source, timeout=PROVIDER_WAIT_SECONDS):
                     return tool(*args, **kwargs)
             except ProviderBusyError:
-                # ToolError: the library hides the text of any other exception.
-                raise ToolError(
+                raise VisibleError(
                     f"A {PROVIDER_LABELS[source]} sync is already running. Try again in a few minutes."
                 ) from None
+            except UserMessageError as exc:
+                raise VisibleError(str(exc)) from exc
 
         return wrapper
 
@@ -85,7 +93,7 @@ def _refuse_remote_full_history(force_full_history: bool) -> None:
     before that. The dashboard runs the same sync in the background."""
     public_url = os.environ.get(PUBLIC_URL_VAR, "").strip().rstrip("/")
     if force_full_history and public_url:
-        raise ToolError(
+        raise VisibleError(
             f"Full history syncs take too long to run from here. Use the Full History Sync button at "
             f"{public_url}/connections instead. It runs in the background."
         )
@@ -173,6 +181,8 @@ def get_metric_series(metric_type: str, start: str, end: str) -> list[MetricRead
 @mcp.tool()
 def get_trend(metric_type: str, window: int = 30) -> Trend:
     """Fetch rolling average, sample count, and period-over-period delta for a metric over trailing window days."""
+    if window < 1:
+        raise VisibleError(f"window must be at least 1, got {window}")
     with _connection() as conn:
         return analytics_get_trend(conn, metric_type, window_days=window)
 
@@ -181,6 +191,8 @@ def get_trend(metric_type: str, window: int = 30) -> Trend:
 def get_anomalies(since: str | None = None) -> list[Anomaly]:
     """Fetch statistical anomaly flags (>2 standard deviations) across all stored metrics on/after optional since date."""
     since_date = date.fromisoformat(since) if since is not None else None
+    if since_date is not None and since_date > date.today():
+        raise VisibleError(f"since ({since}) must not be in the future")
     with _connection() as conn:
         metric_types = [s.metric_type for s in repository.list_metric_summaries(conn)]
         return [_with_utc_tzinfo(a) for a in detect_anomalies_for_metrics(conn, metric_types, since=since_date)]
@@ -192,7 +204,7 @@ def get_report(id: int) -> Report:
     with _connection() as conn:
         report = repository.get_report(conn, id)
         if report is None:
-            raise ValueError(f"no report found with id={id}")
+            raise VisibleError(f"no report found with id={id}")
         return _with_utc_tzinfo(report)
 
 
@@ -242,7 +254,7 @@ def get_activity_laps(activity_id: str) -> dict:
     with _connection() as conn:
         activity = repository.get_activity_by_id(conn, activity_id)
         if activity is None:
-            raise ValueError(f"Activity not found: {activity_id}")
+            raise VisibleError(f"Activity not found: {activity_id}")
         laps = repository.get_activity_laps(conn, activity.id)
 
     if not laps:
@@ -276,14 +288,14 @@ def get_activity_series(activity_id: str, resolution_seconds: int = 60) -> dict:
     from core.analytics.execution import downsample_series
 
     if not 10 <= resolution_seconds <= 600:
-        raise ValueError("resolution_seconds must be between 10 and 600")
+        raise VisibleError("resolution_seconds must be between 10 and 600")
 
     with _connection() as conn:
         activity = repository.get_activity_by_id(conn, activity_id)
     if activity is None:
-        raise ValueError(f"Activity not found: {activity_id}")
+        raise VisibleError(f"Activity not found: {activity_id}")
     if activity.source != "garmin":
-        raise ValueError(f"Time series is only available for Garmin activities (this one is from {activity.source})")
+        raise VisibleError(f"Time series is only available for Garmin activities (this one is from {activity.source})")
 
     samples = _garmin_provider().fetch_activity_series(activity.activity_id)
     points = downsample_series(samples, resolution_seconds)
@@ -304,7 +316,7 @@ def get_training_execution(start_date: str, end_date: str, activity_type: str = 
     start = date.fromisoformat(start_date)
     end = date.fromisoformat(end_date)
     if start > end:
-        raise ValueError(f"start_date ({start_date}) must be on or before end_date ({end_date})")
+        raise VisibleError(f"start_date ({start_date}) must be on or before end_date ({end_date})")
     with _connection() as conn:
         return build_training_execution(conn, start, end, activity_type=activity_type)
 
@@ -507,9 +519,9 @@ def set_target(
 ) -> Target:
     """Set or update an athlete target tracked on the dashboard (operator: 'gte'/'lte'/'eq', window: 'daily'/'weekly_sum'/'weekly_avg'/'by_date')."""
     if operator not in ("gte", "lte", "eq"):
-        raise ValueError(f"Invalid operator '{operator}', must be 'gte', 'lte', or 'eq'")
+        raise VisibleError(f"Invalid operator '{operator}', must be 'gte', 'lte', or 'eq'")
     if target_window not in ("daily", "weekly_sum", "weekly_avg", "by_date"):
-        raise ValueError(f"Invalid target_window '{target_window}'")
+        raise VisibleError(f"Invalid target_window '{target_window}'")
 
     t_id = target_id or f"target-{uuid.uuid4().hex[:8]}"
     s_date = date.fromisoformat(start_date)
@@ -570,11 +582,11 @@ def save_training_plan(
 def update_plan_status(plan_id: str, status: str) -> TrainingPlan:
     """Update training plan status ('active', 'paused', 'completed', 'archived')."""
     if status not in ("active", "paused", "completed", "archived"):
-        raise ValueError(f"Invalid plan status '{status}'")
+        raise VisibleError(f"Invalid plan status '{status}'")
     with _connection() as conn:
         updated = repository.update_plan_status(conn, plan_id, status)
         if updated is None:
-            raise ValueError(f"Training plan with id '{plan_id}' not found")
+            raise VisibleError(f"Training plan with id '{plan_id}' not found")
         return _with_utc_tzinfo(updated)
 
 
@@ -588,7 +600,7 @@ def log_coach_note(
 ) -> CoachNote:
     """Log a qualitative observation, injury feedback, or coaching advice (category: 'injury'/'nutrition'/'feeling'/'gear'/'milestone'/'general')."""
     if category not in ("injury", "nutrition", "feeling", "gear", "milestone", "general"):
-        raise ValueError(f"Invalid coach note category '{category}'")
+        raise VisibleError(f"Invalid coach note category '{category}'")
     n_id = note_id or f"note-{uuid.uuid4().hex[:8]}"
     from datetime import date as dt_date
     n_date = dt_date.fromisoformat(date)
@@ -634,7 +646,7 @@ def sync_garmin_data(days: int = 30, force_full_history: bool = False) -> dict[s
     token_cache_dir = data_dir / "garmin_tokens"
 
     if not credentials_path.exists() or not secret_key_path.exists():
-        raise ValueError("Garmin credentials not found. Please connect your Garmin account in Athlytics settings first.")
+        raise VisibleError("Garmin credentials not found. Please connect your Garmin account in Athlytics settings first.")
 
     from core.config import get_or_create_secret_key
     from core.security.credentials import CredentialStore
@@ -689,7 +701,7 @@ def refetch_garmin_metric_range(metric_type: str, start: str, end: str) -> dict[
     token_cache_dir = data_dir / "garmin_tokens"
 
     if not credentials_path.exists() or not secret_key_path.exists():
-        raise ValueError("Garmin credentials not found. Please connect your Garmin account in Athlytics settings first.")
+        raise VisibleError("Garmin credentials not found. Please connect your Garmin account in Athlytics settings first.")
 
     from core.config import get_or_create_secret_key
     from core.security.credentials import CredentialStore
@@ -699,7 +711,7 @@ def refetch_garmin_metric_range(metric_type: str, start: str, end: str) -> dict[
     start_date = dt_date.fromisoformat(start)
     end_date = dt_date.fromisoformat(end)
     if start_date > end_date:
-        raise ValueError(f"start ({start}) must be on or before end ({end})")
+        raise VisibleError(f"start ({start}) must be on or before end ({end})")
 
     secret_key = get_or_create_secret_key(secret_key_path)
     store = CredentialStore(secret_key, credentials_path)
@@ -740,7 +752,7 @@ def refetch_garmin_sleep_detail_range(start: str, end: str) -> dict:
     token_cache_dir = data_dir / "garmin_tokens"
 
     if not credentials_path.exists() or not secret_key_path.exists():
-        raise ValueError("Garmin credentials not found. Please connect your Garmin account in Athlytics settings first.")
+        raise VisibleError("Garmin credentials not found. Please connect your Garmin account in Athlytics settings first.")
 
     from core.config import get_or_create_secret_key
     from core.security.credentials import CredentialStore
@@ -750,7 +762,7 @@ def refetch_garmin_sleep_detail_range(start: str, end: str) -> dict:
     start_date = dt_date.fromisoformat(start)
     end_date = dt_date.fromisoformat(end)
     if start_date > end_date:
-        raise ValueError(f"start ({start}) must be on or before end ({end})")
+        raise VisibleError(f"start ({start}) must be on or before end ({end})")
 
     secret_key = get_or_create_secret_key(secret_key_path)
     store = CredentialStore(secret_key, credentials_path)
@@ -761,7 +773,7 @@ def refetch_garmin_sleep_detail_range(start: str, end: str) -> dict:
 
 
 def _garmin_provider():
-    """Build a GarminProvider from the stored credentials, or raise ValueError if
+    """Build a GarminProvider from the stored credentials, or raise VisibleError if
     Garmin isn't connected. Shared by the newer Garmin MCP tools."""
     data_dir = _db_path().parent
     secret_key_path = data_dir / ".env"
@@ -769,7 +781,7 @@ def _garmin_provider():
     token_cache_dir = data_dir / "garmin_tokens"
 
     if not credentials_path.exists() or not secret_key_path.exists():
-        raise ValueError("Garmin credentials not found. Please connect your Garmin account in Athlytics settings first.")
+        raise VisibleError("Garmin credentials not found. Please connect your Garmin account in Athlytics settings first.")
 
     from core.config import get_or_create_secret_key
     from core.security.credentials import CredentialStore
@@ -793,7 +805,7 @@ def refetch_garmin_activity_range(start: str, end: str) -> dict[str, str | int]:
     start_date = dt_date.fromisoformat(start)
     end_date = dt_date.fromisoformat(end)
     if start_date > end_date:
-        raise ValueError(f"start ({start}) must be on or before end ({end})")
+        raise VisibleError(f"start ({start}) must be on or before end ({end})")
 
     provider = _garmin_provider()
     activities = provider.fetch_activities(start_date, end_date)
@@ -821,7 +833,7 @@ def sync_strava_data(days: int = 30, force_full_history: bool = False) -> dict[s
     credentials_path = data_dir / "strava_credentials.enc"
 
     if not credentials_path.exists() or not secret_key_path.exists():
-        raise ValueError("Strava credentials not found. Please connect your Strava account in Athlytics settings first.")
+        raise VisibleError("Strava credentials not found. Please connect your Strava account in Athlytics settings first.")
 
     from core.config import get_or_create_secret_key
     from core.security.credentials import CredentialStore
@@ -860,7 +872,7 @@ def sync_mi_fitness_data(days: int = 30, force_full_history: bool = False) -> di
     credentials_path = data_dir / "mi_fitness_credentials.enc"
 
     if not credentials_path.exists() or not secret_key_path.exists():
-        raise ValueError("Mi Fitness credentials not found. Please connect your Mi Fitness account in Athlytics settings first.")
+        raise VisibleError("Mi Fitness credentials not found. Please connect your Mi Fitness account in Athlytics settings first.")
 
     from core.config import get_or_create_secret_key
     from core.security.credentials import CredentialStore
@@ -913,7 +925,7 @@ def sync_tonal_data(days: int = 30, force_full_history: bool = False) -> dict[st
     credentials_path = data_dir / "tonal_credentials.enc"
 
     if not credentials_path.exists() or not secret_key_path.exists():
-        raise ValueError("Tonal credentials not found. Please connect your Tonal account in Athlytics settings first.")
+        raise VisibleError("Tonal credentials not found. Please connect your Tonal account in Athlytics settings first.")
 
     from core.config import get_or_create_secret_key
     from core.security.credentials import CredentialStore
@@ -950,7 +962,7 @@ def search_tonal_movements(query: str | None = None, muscle_group: str | None = 
     credentials_path = data_dir / "tonal_credentials.enc"
 
     if not credentials_path.exists() or not secret_key_path.exists():
-        raise ValueError("Tonal credentials not found. Please connect your Tonal account in Athlytics settings first.")
+        raise VisibleError("Tonal credentials not found. Please connect your Tonal account in Athlytics settings first.")
 
     from core.config import get_or_create_secret_key
     from core.security.credentials import CredentialStore
@@ -972,7 +984,7 @@ def get_tonal_workout_history(limit: int = 10) -> list[dict]:
     credentials_path = data_dir / "tonal_credentials.enc"
 
     if not credentials_path.exists() or not secret_key_path.exists():
-        raise ValueError("Tonal credentials not found. Please connect your Tonal account in Athlytics settings first.")
+        raise VisibleError("Tonal credentials not found. Please connect your Tonal account in Athlytics settings first.")
 
     from core.config import get_or_create_secret_key
     from core.security.credentials import CredentialStore
@@ -1031,7 +1043,7 @@ def get_tonal_workout_detail(activity_id: str) -> dict:
     credentials_path = data_dir / "tonal_credentials.enc"
 
     if not credentials_path.exists() or not secret_key_path.exists():
-        raise ValueError("Tonal credentials not found. Please connect your Tonal account in Athlytics settings first.")
+        raise VisibleError("Tonal credentials not found. Please connect your Tonal account in Athlytics settings first.")
 
     from core.config import get_or_create_secret_key
     from core.security.credentials import CredentialStore
@@ -1054,7 +1066,7 @@ def estimate_tonal_workout(blocks: list[dict]) -> dict:
     credentials_path = data_dir / "tonal_credentials.enc"
 
     if not credentials_path.exists() or not secret_key_path.exists():
-        raise ValueError("Tonal credentials not found. Please connect your Tonal account in Athlytics settings first.")
+        raise VisibleError("Tonal credentials not found. Please connect your Tonal account in Athlytics settings first.")
 
     from core.config import get_or_create_secret_key
     from core.security.credentials import CredentialStore
@@ -1076,7 +1088,7 @@ def create_tonal_workout(title: str, blocks: list[dict]) -> dict:
     credentials_path = data_dir / "tonal_credentials.enc"
 
     if not credentials_path.exists() or not secret_key_path.exists():
-        raise ValueError("Tonal credentials not found. Please connect your Tonal account in Athlytics settings first.")
+        raise VisibleError("Tonal credentials not found. Please connect your Tonal account in Athlytics settings first.")
 
     from core.config import get_or_create_secret_key
     from core.security.credentials import CredentialStore
@@ -1098,7 +1110,7 @@ def delete_tonal_workout(workout_id: str) -> bool:
     credentials_path = data_dir / "tonal_credentials.enc"
 
     if not credentials_path.exists() or not secret_key_path.exists():
-        raise ValueError("Tonal credentials not found. Please connect your Tonal account in Athlytics settings first.")
+        raise VisibleError("Tonal credentials not found. Please connect your Tonal account in Athlytics settings first.")
 
     from core.config import get_or_create_secret_key
     from core.security.credentials import CredentialStore
