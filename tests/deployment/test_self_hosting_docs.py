@@ -1,5 +1,7 @@
 """Checks the self-hosting instructions against the code they describe."""
 import re
+import stat
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -161,6 +163,74 @@ def test_guide_commands_use_the_same_storage_as_the_fly_example(fly):
     assert f"--region {fly['primary_region']}" in upload
     export = next(c for c in commands if "export_db.py" in c)
     assert f"--db {fly['env']['ATHLYTICS_DB_PATH']} " in export
+
+
+def _section(doc, heading):
+    level = heading.split(" ")[0]
+    return re.split(rf"\n#{{1,{len(level)}}} ", doc.read_text().split(heading)[1])[0]
+
+
+LOGIN_STEPS = [(README, "#### Step 5"), (GUIDE, "## Change or reset your password")]
+
+
+@pytest.mark.parametrize("doc,heading", LOGIN_STEPS, ids=["first-login", "change-login"])
+def test_readers_choose_their_own_login(doc, heading, tmp_path):
+    section = _section(doc, heading)
+    command = next(c for c in _commands(section) if "> fly.secrets" in c)
+    subprocess.run(["bash", "-c", command], cwd=tmp_path, check=True)
+    made = tmp_path / "fly.secrets"
+
+    assert stat.S_IMODE(made.stat().st_mode) == 0o600
+    values = dict(line.split("=", 1) for line in made.read_text().splitlines())
+    # Left blank on purpose: a login printed in public docs would get used.
+    assert values[remote.USERNAME_VAR] == values[remote.PASSWORD_VAR] == ""
+    if doc == README:
+        assert re.fullmatch(r"[0-9a-f]{64}", values[remote.API_KEY_VAR])
+    else:
+        assert remote.API_KEY_VAR not in values
+    assert "open -e fly.secrets" in _commands(section) and "nano fly.secrets" in _commands(section)
+    assert remote.USERNAME_VAR in section and remote.PASSWORD_VAR in section
+    assert f"at least {remote.MIN_PASSWORD_LENGTH} characters" in section
+
+
+@pytest.mark.parametrize("doc,heading", LOGIN_STEPS, ids=["first-login", "change-login"])
+@pytest.mark.parametrize("username,password,expected", [
+    ("sam", "river-candle-9", ["username: ok", "password: ok"]),
+    ("sam", "river-candl", ["username: ok", "password: too short, or has a space or symbol"]),
+    ("sam", "river candle 9", ["username: ok", "password: too short, or has a space or symbol"]),
+    ("sam", 'river#"candle', ["username: ok", "password: too short, or has a space or symbol"]),
+    ("", "", ["username: blank", "password: too short, or has a space or symbol"]),
+])
+def test_login_is_checked_before_it_is_sent(doc, heading, username, password, expected, tmp_path):
+    # A password the app refuses takes a running site offline.
+    commands = _commands(_section(doc, heading))
+    check = next(c for c in commands if c.startswith("awk"))
+    assert commands.index(check) < next(i for i, c in enumerate(commands) if c.startswith("fly secrets import"))
+    (tmp_path / "fly.secrets").write_text(
+        f"{remote.USERNAME_VAR}={username}\n{remote.PASSWORD_VAR}={password}\n{remote.API_KEY_VAR}=key\n"
+    )
+
+    result = subprocess.run(["bash", "-c", check], cwd=tmp_path, check=True, capture_output=True, text=True)
+
+    assert result.stdout.splitlines() == expected
+
+
+def test_moving_an_install_adds_a_public_address_before_deploying():
+    # Fly doesn't add one by itself once the temporary upload machine has run.
+    section = _section(GUIDE, "## Move an existing install")
+    steps = ["fly machine destroy", "fly ips allocate-v4 --shared", "fly ips allocate-v6", "#step-6-put-it-online"]
+    positions = [section.index(step) for step in steps]
+    assert positions == sorted(positions)
+
+
+def test_paid_addresses_are_never_suggested():
+    commands = _commands(README.read_text()) + _commands(GUIDE.read_text())
+    assert {c for c in commands if "allocate-v4" in c} == {"fly ips allocate-v4 --shared"}
+
+
+def test_readme_says_what_to_do_when_the_address_does_not_open():
+    assert "docs/self-hosting.md#the-address-doesnt-open" in _section(README, "#### Step 6")
+    assert "fly ips list" in _commands(_section(GUIDE, "## The address doesn't open"))
 
 
 def test_moving_an_install_uploads_before_the_first_deploy():
