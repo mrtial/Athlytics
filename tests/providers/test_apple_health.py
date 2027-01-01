@@ -3,6 +3,8 @@ from datetime import date, datetime
 from io import BytesIO
 from pathlib import Path
 
+import pytest
+
 from core.providers.apple_health import (
     APPLE_HEALTH_METRIC_TYPES,
     SLEEP_ASLEEP_VALUES,
@@ -145,6 +147,41 @@ def test_ingest_yields_aggregated_daily_readings_from_zip():
     assert by_type["sleep_duration"].unit == "hr"
 
     assert by_type["stand_hours"].value == 1.0
+
+
+def _ingest_percent_records(record_type: str, *values: str) -> list[float]:
+    records = "".join(
+        f'<Record type="{record_type}" sourceName="Watch" unit="%" value="{value}"'
+        ' startDate="2026-01-01 08:00:00 -0500" endDate="2026-01-01 08:00:00 -0500"/>'
+        for value in values
+    )
+    readings = list(AppleHealthProvider().ingest(_zip_payload(f"<HealthData>{records}</HealthData>".encode())))
+    assert {r.unit for r in readings} == {"percent"}
+    return [r.value for r in readings]
+
+
+@pytest.mark.parametrize(
+    "record_type, exported, stored",
+    [
+        ("HKQuantityTypeIdentifierOxygenSaturation", "0.97", 97.0),
+        ("HKQuantityTypeIdentifierOxygenSaturation", "1", 100.0),
+        ("HKQuantityTypeIdentifierWalkingAsymmetryPercentage", "0.07", 7.0),
+        ("HKQuantityTypeIdentifierWalkingAsymmetryPercentage", "0", 0.0),
+        ("HKQuantityTypeIdentifierAppleWalkingSteadiness", "0.85", 85.0),
+    ],
+)
+def test_ingest_stores_percent_fractions_on_a_0_to_100_scale(record_type, exported, stored):
+    assert _ingest_percent_records(record_type, exported) == [pytest.approx(stored)]
+
+
+def test_ingest_keeps_percent_values_already_on_a_0_to_100_scale():
+    assert _ingest_percent_records("HKQuantityTypeIdentifierOxygenSaturation", "97") == [97.0]
+
+
+def test_ingest_scales_each_percent_record_before_averaging_the_day():
+    values = _ingest_percent_records("HKQuantityTypeIdentifierOxygenSaturation", "0.95", "97")
+
+    assert values == [pytest.approx(96.0)]
 
 
 def test_ingest_never_writes_sleep_data_under_garmins_sleep_score_type():

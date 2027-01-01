@@ -328,6 +328,31 @@ def test_import_apple_health_upserts_readings_and_sets_checkpoint(tmp_path):
     assert repository.has_synced_data(conn, "apple_health") is True
 
 
+def test_reimporting_an_apple_health_export_corrects_spo2_stored_as_a_fraction(tmp_path):
+    from app.data_sources import import_apple_health
+    from core.storage.db import connect
+    from core.storage import repository
+    from core.storage.models import MetricReading
+    from datetime import date, datetime
+
+    conn = connect(tmp_path / "test.db")
+    repository.upsert_readings(
+        conn, [MetricReading("apple_health", "spo2", datetime(2026, 1, 1), 0.97, "percent")]
+    )
+    xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+<HealthData>
+  <Record type="HKQuantityTypeIdentifierOxygenSaturation" sourceName="Watch" unit="%" startDate="2026-01-01 08:00:00 -0500" endDate="2026-01-01 08:00:00 -0500" value="0.97"/>
+</HealthData>"""
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("apple_health_export/export.xml", xml)
+
+    import_apple_health(conn, buf.getvalue())
+
+    readings = repository.get_readings(conn, "spo2", date(2026, 1, 1), date(2026, 1, 1))
+    assert [r.value for r in readings] == [pytest.approx(97.0)]
+
+
 def test_apple_health_import_route_requires_admin_login(client):
     response = client.post(
         "/api/data-sources/apple-health/import",
