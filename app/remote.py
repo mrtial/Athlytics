@@ -36,9 +36,16 @@ class RemoteConfig:
 
 def load_remote_config(env: Mapping[str, str], data_dir: Path) -> RemoteConfig | None:
     """Returns None in local mode. Raises RemoteConfigError if remote mode is
-    on and any setting is missing or unsafe."""
+    on and any setting is missing or unsafe, or if it looks like remote mode
+    was meant: local mode can have no password, so a forgotten address would
+    put an open install on the internet."""
     public_url = env.get(PUBLIC_URL_VAR, "").strip()
     if not public_url:
+        for name in (API_KEY_VAR, USERNAME_VAR, PASSWORD_VAR):
+            if env.get(name, "").strip():
+                raise RemoteConfigError(
+                    f"{name} is set but {PUBLIC_URL_VAR} is not. Set both to host Athlytics online, or neither to run it locally"
+                )
         return None
     username, password = _admin_credentials(env)
     config = RemoteConfig(_checked_url(public_url), _checked_key(env), username, password)

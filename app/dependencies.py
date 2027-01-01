@@ -40,14 +40,18 @@ def _has_valid_bearer_token(request: Request, conn: sqlite3.Connection) -> bool:
         return False
     presented = auth_header.removeprefix("Bearer ")
     api_token = get_api_token(conn)
-    return api_token is not None and hmac.compare_digest(presented, api_token)
+    # Compared as bytes: compare_digest raises on non-ASCII text.
+    return api_token is not None and hmac.compare_digest(presented.encode(), api_token.encode())
+
+
+def is_authenticated(request: Request, conn: sqlite3.Connection) -> bool:
+    """Whether the request carries a live session or the API token."""
+    token = _current_session_token(request)
+    return bool(token and is_valid_session(conn, token)) or _has_valid_bearer_token(request, conn)
 
 
 def require_admin_api(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> sqlite3.Connection:
-    token = _current_session_token(request)
-    if token and is_valid_session(conn, token):
-        return conn
-    if _has_valid_bearer_token(request, conn):
+    if is_authenticated(request, conn):
         return conn
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="not authenticated")
 

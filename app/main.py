@@ -111,6 +111,7 @@ def create_app(data_dir: Path, remote: RemoteConfig | None = None) -> FastAPI:
 
     mcp_route, mcp_lifetime = None, nullcontext
     if remote is not None:
+        from app.body_limit import AnonymousBodyLimit
         from app.mcp_http import build_mcp_route
 
         mcp_route, mcp_sessions = build_mcp_route(remote.mcp_api_key)
@@ -126,6 +127,7 @@ def create_app(data_dir: Path, remote: RemoteConfig | None = None) -> FastAPI:
     app = FastAPI(lifespan=lifespan)
     if mcp_route is not None:
         app.router.routes.append(mcp_route)
+        app.add_middleware(AnonymousBodyLimit)
     app.state.data_dir = data_dir
     app.state.db_path = db_path
     app.state.credential_store = credential_store

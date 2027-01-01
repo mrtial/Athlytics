@@ -31,9 +31,21 @@ def remote_config(tmp_path):
     return load_remote_config(_env(tmp_path / "data"), tmp_path / "data")
 
 
-@pytest.mark.parametrize("env", [{}, {"ATHLYTICS_PUBLIC_URL": ""}, {"ATHLYTICS_MCP_API_KEY": KEY}])
+@pytest.mark.parametrize("env", [{}, {"ATHLYTICS_PUBLIC_URL": ""}, {"ATHLYTICS_MCP_API_KEY": " "}])
 def test_remote_mode_is_off_without_a_public_url(env, tmp_path):
     assert load_remote_config(env, tmp_path) is None
+
+
+@pytest.mark.parametrize("name", ["ATHLYTICS_MCP_API_KEY", "ATHLYTICS_ADMIN_USERNAME", "ATHLYTICS_ADMIN_PASSWORD"])
+@pytest.mark.parametrize("url", [{}, {"ATHLYTICS_PUBLIC_URL": "  "}])
+def test_a_forgotten_public_url_does_not_start_an_open_local_install(name, url, tmp_path):
+    # Local mode can have no password, so falling back to it would publish the data.
+    with pytest.raises(RemoteConfigError) as error:
+        load_remote_config({name: "some-secret-value", **url}, tmp_path)
+
+    assert "ATHLYTICS_PUBLIC_URL" in str(error.value)
+    assert name in str(error.value)
+    assert "some-secret-value" not in str(error.value)
 
 
 def test_valid_settings_are_loaded(tmp_path):
