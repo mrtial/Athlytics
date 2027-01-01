@@ -18,6 +18,13 @@ from core.security.credentials import CredentialStore
 from core.storage.db import connect
 
 
+@pytest.fixture(autouse=True)
+def _no_pacing(monkeypatch):
+    # The real one-second pause between chunks exists for provider rate
+    # limits. A ten-year backfill of three metrics would sleep for minutes.
+    monkeypatch.setattr("app.sync.SYNC_PACE_SECONDS", 0.0)
+
+
 @pytest.fixture
 def conn(tmp_path):
     c = connect(tmp_path / "test.db")
@@ -708,3 +715,98 @@ def test_perform_sync_pass_records_garmin_activity_lap_hydration_status(tmp_path
         "garmin_sleep_detail": "2 nights (8 stage segments, 5 restless moments)",
         "garmin_activity_laps": "3 activities (24 laps)",
     }
+
+
+class _StubTonalProvider:
+    name = "tonal"
+
+    def __init__(self, credential_store):
+        pass
+
+    def supported_metric_types(self):
+        return ["tonal_strength_score"]
+
+    def fetch(self, metric_type, start, end):
+        return []
+
+    def sync_hydration(self, conn, start_date, end_date, force_full_history):
+        return "0 sets across 0 workouts"
+
+
+@pytest.fixture
+def garmin_and_tonal(tmp_path, monkeypatch):
+    """Both sources connected, with Tonal (synced last) stubbed to succeed."""
+    db_path = tmp_path / "test.db"
+    conn = connect(db_path)
+    ensure_app_schema(conn)
+    conn.close()
+
+    garmin_store = CredentialStore(Fernet.generate_key(), tmp_path / "garmin_credentials.enc")
+    garmin_store.save({"email": "a@example.com", "password": "x"})
+    tonal_store = CredentialStore(Fernet.generate_key(), tmp_path / "tonal_credentials.enc")
+    tonal_store.save({"email": "a@example.com", "password": "x"})
+    monkeypatch.setattr("app.sync.TonalProvider", _StubTonalProvider)
+    return db_path, garmin_store, tonal_store
+
+
+def _assert_garmin_failed_and_tonal_synced(db_path, error_name):
+    conn = connect(db_path)
+    try:
+        garmin, tonal = get_sync_status(conn, "garmin"), get_sync_status(conn, "tonal")
+    finally:
+        conn.close()
+    assert garmin["auth_error"] == f"Sync failed ({error_name}). See the server log."
+    assert tonal["last_run_at"] is not None
+    assert tonal["auth_error"] is None
+
+
+def test_garmin_rate_limit_at_login_is_recorded_and_tonal_still_runs(garmin_and_tonal, tmp_path):
+    from garminconnect import GarminConnectTooManyRequestsError
+
+    db_path, garmin_store, tonal_store = garmin_and_tonal
+
+    class _RateLimitedGarmin:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def login(self, tokenstore=None):
+            raise GarminConnectTooManyRequestsError("429 for a@example.com")
+
+    perform_sync_pass(
+        db_path, garmin_store, tmp_path / "garmin_tokens",
+        garmin_client_factory=_RateLimitedGarmin, tonal_credential_store=tonal_store,
+    )
+
+    _assert_garmin_failed_and_tonal_synced(db_path, "GarminConnectTooManyRequestsError")
+
+
+def test_failure_after_login_is_recorded_and_next_provider_still_runs(garmin_and_tonal, tmp_path, monkeypatch):
+    db_path, garmin_store, tonal_store = garmin_and_tonal
+
+    class _HydrationFailsGarmin:
+        name = "garmin"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def supported_metric_types(self):
+            return ["steps"]
+
+        def fetch(self, metric_type, start, end):
+            return []
+
+        def sync_hydration(self, conn, start_date, end_date, force_full_history):
+            # An unfinished write must not be saved along with the error.
+            conn.execute("INSERT INTO sync_run_status (source, last_run_at) VALUES ('half-written', 'x')")
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr("app.sync.GarminProvider", _HydrationFailsGarmin)
+
+    perform_sync_pass(
+        db_path, garmin_store, tmp_path / "garmin_tokens", tonal_credential_store=tonal_store,
+    )
+
+    _assert_garmin_failed_and_tonal_synced(db_path, "RuntimeError")
+    conn = connect(db_path)
+    assert get_sync_status(conn, "half-written")["last_run_at"] is None
+    conn.close()
