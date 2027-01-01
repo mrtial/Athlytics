@@ -11,9 +11,14 @@ You are an AI assistant helping a user maximize their Athlytics platform. This s
 3. Formulate and save structured Training Plans.
 4. Explain how other AI platforms (Claude, Gemini, OpenAI) can use these skills.
 
-## 1. Setting up the Local MCP Server
+## 1. Setting up the MCP Server
 
-If the user asks how to set up the Athlytics MCP, guide them to connect it based on their client:
+First find out where Athlytics runs:
+
+- **On the user's own computer:** use the `docker exec` setup for their client, below.
+- **Hosted on Fly.io, or they want to use it from their phone:** follow Option B in `README.md` and then `docs/self-hosting.md`. Claude connects to `https://<their app>.fly.dev/mcp` as a custom connector with an API key. Never ask the user to paste the key or password into the chat. Ask them to run the commands that create or show those values themselves.
+
+### Local setup
 
 **For Claude Desktop:**
 Add the following to `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) or `%APPDATA%\Claude\claude_desktop_config.json` (Windows):

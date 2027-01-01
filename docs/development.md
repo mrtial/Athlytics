@@ -22,6 +22,7 @@ This guide walks you through setting up **Athlytics** for local development, run
 - **Python**: 3.11 or higher (3.12+ recommended)
 - **Docker & Docker Compose**: Docker Desktop (macOS/Windows) or Docker Engine with `docker-compose-plugin` (Linux)
 - **Git**: For version control
+- **[uv](https://docs.astral.sh/uv/getting-started/installation/)**: Installs the exact dependency versions in `uv.lock`, the same ones CI and the Docker image use
 
 ---
 
@@ -46,6 +47,7 @@ This builds the Docker image from the local `Dockerfile` and starts a container 
   ATHLYTICS_PORT=8001 docker compose up -d --build
   ```
   Or add `ATHLYTICS_PORT=8001` to a `.env` file in the project root.
+- **Hosting on Fly.io**: See the [README walkthrough](../README.md#option-b-host-it-yourself-on-flyio) and the [Self-Hosting Guide](self-hosting.md).
 - **Secure Cookies (HTTPS)**: Set `ATHLYTICS_SECURE_COOKIES=true` when running behind a reverse proxy with TLS (e.g. Caddy, Nginx, Cloudflare Tunnel).
 
 ### 3. Container Management
@@ -70,13 +72,14 @@ docker compose up -d --build
 
 If you prefer running Python directly on your host machine for fast development iteration:
 
-### 1. Create a Virtual Environment & Install Dependencies
+### 1. Install Dependencies
 
 ```bash
-python3 -m venv .venv
+uv sync --extra dev
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
 ```
+
+This creates `.venv` for you. After changing dependencies in `pyproject.toml`, run `uv lock` and commit the updated `uv.lock`. CI fails if the two don't match.
 
 ### 2. Start the FastAPI Web Dashboard
 
@@ -114,7 +117,7 @@ If developing locally outside Docker:
 python -m mcp_server.server
 ```
 
-The MCP server communicates over standard I/O (`stdio`) using JSON-RPC.
+The MCP server communicates over standard I/O (`stdio`) using JSON-RPC. On a hosted install, the web app also serves the same tools at `/mcp` over HTTPS.
 
 ### Option C: Standalone One-Off Docker Container
 
@@ -235,6 +238,7 @@ athlytics/
 │   └── prompts.py          # Evidence-based workflow prompts (readiness, weekly review, plan builder)
 ├── skills/                 # AI coaching and integration playbooks (symlinked to .claude/skills)
 ├── scripts/                # Utility scripts (Garmin MFA login, export/import DB, fixture capture)
+├── deploy/                 # Example settings for hosting on Fly.io
 ├── docs/                   # Complete user and developer documentation
 ├── tests/                  # 600+ unit, integration, and contract tests
 ├── Dockerfile              # Production container image definition

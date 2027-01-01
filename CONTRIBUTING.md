@@ -15,9 +15,6 @@ their own data are exactly what it needs most right now.
 - **New data sources.** Whoop, Oura, Polar, Fitbit, Wahoo, Coros, etc. The provider
   interface (below) was deliberately kept small so this is a contained addition, not
   a rewrite.
-- **CI.** There's no GitHub Actions workflow yet — the test suite (650+ tests, fully
-  offline/mocked) only runs locally. Adding a `pytest` workflow that runs on every PR
-  is a small, high-value first contribution.
 - Sports-science formula review (`core/analytics/`), UI/accessibility polish, and
   documentation fixes are all welcome too.
 
@@ -27,13 +24,15 @@ Full local/Docker setup, running the MCP server, and the test suite are covered 
 the **[Developer & Setup Guide](docs/development.md)**. The short version:
 
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
-pytest -v
+uv sync --extra dev
+uv run pytest -v
 ```
 
-There's no CI yet, so **run `pytest -v` yourself before opening a PR** — it's the
-only signal a reviewer has that nothing broke.
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/). If you change
+dependencies in `pyproject.toml`, run `uv lock` and commit the updated `uv.lock`.
+
+CI runs the full suite on Python 3.11 and 3.12 for every PR. **Run it yourself
+first** so you're not waiting on CI to find a failure.
 
 ## Ground rules
 
@@ -108,9 +107,9 @@ poll on a schedule.
 ## Opening a PR
 
 1. Branch off `main` with a descriptive name.
-2. Add tests for any new logic — this codebase leans heavily on its test suite in
-   place of CI, so untested new code is a much harder review.
-3. Run `pytest -v` and make sure it's green.
+2. Add tests for any new logic — this codebase leans heavily on its test suite, so
+   untested new code is a much harder review.
+3. Run `uv run pytest -v` and make sure it's green.
 4. Open the PR with a description of the problem and what you tested it against
    (e.g. "tested live against my own Whoop account for 2 weeks of data").
 

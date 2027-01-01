@@ -170,7 +170,9 @@ Athlytics tracks four lifecycle states for training plans:
 
 ## 📱 Mobile Access via Shareable Snapshots
 
-The `/training-plans` dashboard runs on your local Athlytics server, which usually isn't reachable from your phone unless you've gone out of your way to expose it on your network. If you want to check your plan on the go, ask your AI Coach to publish a **snapshot** of it as a standalone, shareable page instead — a Claude Artifact, or any HTML file hosted somewhere reachable from your phone. It's a copy of the plan view, not a live connection to your Athlytics server, so nothing needs to be exposed to the internet for it to work.
+If you [host Athlytics on Fly.io](self-hosting.md), open `/training-plans` on your phone and log in. You don't need a snapshot, though you may still want one to share.
+
+If you run Athlytics on your own computer, the dashboard usually isn't reachable from your phone away from home. If you want to check your plan on the go, ask your AI Coach to publish a **snapshot** of it as a standalone, shareable page instead — a Claude Artifact, or any HTML file hosted somewhere reachable from your phone. It's a copy of the plan view, not a live connection to your Athlytics server, so nothing needs to be exposed to the internet for it to work.
 
 ### Creating a snapshot
 Describe the plan you want captured, and ask your coach to build and publish it:
