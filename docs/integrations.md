@@ -187,6 +187,7 @@ Every metric maintains an independent sync checkpoint in SQLite (`sync_checkpoin
 
 ### Cross-Source Activity Deduplication
 
-If you record a workout on a Garmin watch that automatically syncs to Strava, both providers will report the same session. Athlytics handles this seamlessly:
-- Activities are deduplicated across sources based on activity type, start timestamp proximity, and duration.
-- **Source Priority**: If a duplicate is detected, the device-direct source wins (`ACTIVITY_SOURCE_PRIORITY = ["garmin", "strava"]`).
+If you record a workout on a Garmin watch that automatically syncs to Strava, both providers will report the same session. Athlytics keeps only one copy:
+- **Matching**: Two activities from different sources count as the same workout if they have the same activity type (after Athlytics normalizes each provider's own names, e.g. "Run" to `running`) and their start times are at most 5 minutes apart (`ACTIVITY_DEDUP_WINDOW_MINUTES`). Duration and distance are not compared.
+- **Not matched**: If the two start times are more than 5 minutes apart, or the activity types differ, both activities are kept and the workout shows up twice.
+- **Source Priority**: Garmin's copy is kept over any other source's, and Strava's over any source other than Garmin (`ACTIVITY_SOURCE_PRIORITY = ["garmin", "strava"]`).
