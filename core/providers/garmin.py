@@ -13,6 +13,7 @@ from garminconnect import (
     GarminConnectTooManyRequestsError,
 )
 
+from core.errors import UserMessageError
 from core.providers.base import RateLimitError
 from core.providers.normalize import normalize_activity_type
 from core.security.credentials import CredentialStore
@@ -104,7 +105,7 @@ class GarminAuthError(Exception):
     """
 
 
-class GarminMfaRequired(GarminAuthError):
+class GarminMfaRequired(GarminAuthError, UserMessageError):
     """Raised when Garmin's login stops for an MFA/2FA code.
 
     Carries the live, partially-authenticated `Garmin` client and the
@@ -1139,7 +1140,7 @@ class GarminProvider:
 
     def fetch(self, metric_type: str, start: date, end: date) -> list[MetricReading]:
         if metric_type not in self._registry:
-            raise ValueError(f"unsupported metric_type for GarminProvider: {metric_type!r}")
+            raise UserMessageError(f"unsupported metric_type for GarminProvider: {metric_type!r}")
         return self._registry[metric_type](start, end)
 
     def _call(self, garmin_method: Callable[..., object], *args: object) -> object:

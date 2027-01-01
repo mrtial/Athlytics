@@ -15,6 +15,7 @@ from typing import Callable
 
 import httpx
 
+from core.errors import UserMessageError
 from core.providers.base import RateLimitError
 
 AUTH0_BASE_URL = "https://tonal.auth0.com"
@@ -109,7 +110,7 @@ def expand_blocks(blocks: list[dict], movement_map: dict[str, dict]) -> list[dic
         if exercise["movement_id"] not in movement_map
     })
     if invalid_ids:
-        raise ValueError(f"unknown Tonal movement id(s): {', '.join(invalid_ids)}")
+        raise UserMessageError(f"unknown Tonal movement id(s): {', '.join(invalid_ids)}")
 
     sets: list[dict] = []
     for block_number, block in enumerate(blocks, start=1):
