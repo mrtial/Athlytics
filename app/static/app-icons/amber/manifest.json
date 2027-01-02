@@ -1,0 +1,31 @@
+{
+  "name": "Athlytics",
+  "short_name": "Athlytics",
+  "description": "Your training plan and health data.",
+  "id": "/",
+  "start_url": "/training-plans",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f6fa",
+  "theme_color": "#f4f6fa",
+  "icons": [
+    {
+      "src": "/static/app-icons/amber/icon-192.png",
+      "sizes": "192x192",
+      "purpose": "any",
+      "type": "image/png"
+    },
+    {
+      "src": "/static/app-icons/amber/icon-512.png",
+      "sizes": "512x512",
+      "purpose": "any",
+      "type": "image/png"
+    },
+    {
+      "src": "/static/app-icons/amber/icon-512.png",
+      "sizes": "512x512",
+      "purpose": "maskable",
+      "type": "image/png"
+    }
+  ]
+}

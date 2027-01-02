@@ -37,6 +37,8 @@ Athlytics can sit on your home screen and open full screen like an app. It opens
 - **iPhone:** open `https://your-app-name.fly.dev` in Safari, tap **Share**, then **Add to Home Screen**. If you see **Open as Web App**, leave it on.
 - **Android:** open it in Chrome, tap the **⋮** menu, then **Add to Home screen** or **Install app**.
 
+The icon uses the accent colour you have when you install it. If you change your accent later, an iPhone keeps the old icon until you delete the app from your home screen and add it again. Android may update it after a while.
+
 Log in once inside the new app, even if you're already logged in in the browser. You'll be asked again every 30 days. It needs an internet connection, and it updates itself when you update Athlytics.
 
 ## Update to the latest version

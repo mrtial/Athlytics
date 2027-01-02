@@ -533,6 +533,10 @@ function initSkinToggle() {
 
     document.documentElement.setAttribute("data-skin", value);
     localStorage.setItem("athlytics_skin", value);
+    // The tab icon, and the icon a phone saves if the app is installed from this page.
+    document.querySelectorAll('link[href^="/static/app-icons/"]').forEach((link) => {
+      link.setAttribute("href", link.getAttribute("href").replace(/app-icons\/[^/]+/, `app-icons/${value}`));
+    });
     row.querySelectorAll(".skin-swatch").forEach((b) => {
       const active = b === btn;
       b.classList.toggle("is-active", active);
