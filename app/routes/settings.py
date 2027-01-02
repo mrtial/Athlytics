@@ -1,7 +1,7 @@
 from datetime import date
 
-from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import RedirectResponse
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import RedirectResponse, Response
 
 from app.dependencies import is_password_protected, require_admin_page
 from app.settings import (
@@ -23,6 +23,7 @@ from app.settings import (
     get_unit,
     set_api_token,
     set_athlete_profile,
+    set_dashboard_pins,
     set_persona,
     set_skin,
     set_theme,
@@ -148,6 +149,15 @@ def settings_update_skin(request: Request, skin: str = Form(...), conn=Depends(r
             status_code=400,
         )
     return RedirectResponse(url="/settings", status_code=303)
+
+
+@router.post("/settings/dashboard-pins")
+def settings_update_dashboard_pins(pins: str = Form(""), conn=Depends(require_admin_page)):
+    try:
+        set_dashboard_pins(conn, [pin for pin in pins.split(",") if pin])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return Response(status_code=204)
 
 
 @router.post("/settings/api-token/regenerate")
