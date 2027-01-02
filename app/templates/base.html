@@ -4,6 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Athlytics — AI Health &amp; Fitness Analytics{% endblock %}</title>
+  <link rel="manifest" href="/static/manifest.json?v={{ static_version }}">
+  <link rel="icon" href="/static/app-icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/app-icons/icon-180.png">
+  <meta name="apple-mobile-web-app-title" content="Athlytics">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="{{ '#0b0f17' if theme == 'dark' else '#f4f6fa' }}">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -27,6 +34,13 @@
         const localSkin = localStorage.getItem("athlytics_skin");
         if (localSkin) document.documentElement.setAttribute("data-skin", localSkin);
       }
+
+      // Phone status bar colour; keep in step with --bg in style.css.
+      window.syncThemeColor = function() {
+        const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+        document.querySelector('meta[name="theme-color"]').content = isDark ? "#0b0f17" : "#f4f6fa";
+      };
+      window.syncThemeColor();
     })();
   </script>
 </head>
