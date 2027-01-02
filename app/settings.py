@@ -141,6 +141,24 @@ UNITS: list[str] = ["km", "mi"]
 DEFAULT_UNIT = "km"
 
 
+def get_dashboard_pins(conn: sqlite3.Connection) -> list[str] | None:
+    """Metric types pinned on the dashboard, in order. None until the athlete
+    first edits them, which is different from having unpinned everything ([])."""
+    raw = get_setting(conn, "dashboard_pins")
+    if raw is None:
+        return None
+    return [pin for pin in raw.split(",") if pin]
+
+
+def set_dashboard_pins(conn: sqlite3.Connection, pins: list[str]) -> None:
+    from app.dashboard_metrics import PINNABLE
+
+    unknown = [pin for pin in pins if pin not in PINNABLE]
+    if unknown:
+        raise ValueError(f"can't pin {', '.join(unknown)}")
+    set_setting(conn, "dashboard_pins", ",".join(dict.fromkeys(pins)))
+
+
 def get_unit(conn: sqlite3.Connection) -> str:
     return get_setting(conn, "unit") or DEFAULT_UNIT
 

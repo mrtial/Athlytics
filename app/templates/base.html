@@ -45,7 +45,7 @@
     })();
   </script>
 </head>
-<body>
+<body class="{% block body_class %}{% endblock %}">
   <header class="app-header">
     <a href="/dashboard" class="brand-container">
       <div class="app-icon">✱</div>
@@ -102,7 +102,7 @@
   <main>
     {% block content %}{% endblock %}
   </main>
-  <script src="/static/charts.js?v={{ static_version }}"></script>
   <script src="/static/app.js?v={{ static_version }}"></script>
+  {% block scripts %}{% endblock %}
 </body>
 </html>

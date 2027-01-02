@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from app.db import ensure_app_schema
-from app.widgets import build_dashboard_widgets, build_metric_detail
+from app.widgets import build_metric_detail
 from core.storage import repository
 from core.storage.db import connect
 from core.storage.models import MetricReading
@@ -19,24 +19,6 @@ def conn(tmp_path):
     c = connect(tmp_path / "test.db")
     ensure_app_schema(c)
     return c
-
-
-def test_build_dashboard_widgets_returns_a_trend_per_metric_type(conn):
-    readings = [_reading("resting_hr", d, 50.0 + d, "bpm") for d in range(1, 8)]
-    repository.upsert_readings(conn, readings)
-
-    widgets = build_dashboard_widgets(conn, ["resting_hr"], as_of=date(2026, 1, 7))
-
-    assert "resting_hr" in widgets["trends"]
-    trend = widgets["trends"]["resting_hr"]
-    assert trend.metric_type == "resting_hr"
-    assert trend.window_days == 7
-
-
-def test_build_dashboard_widgets_handles_metric_type_with_no_data(conn):
-    widgets = build_dashboard_widgets(conn, ["hrv"], as_of=date(2026, 1, 7))
-
-    assert widgets["trends"]["hrv"].current.average is None
 
 
 def test_build_metric_detail_returns_one_point_per_day_in_window(conn):
@@ -73,24 +55,6 @@ def test_build_metric_detail_has_no_unit_when_no_readings_in_window(conn):
 
     assert detail["unit"] is None
     assert all(p["value"] is None for p in detail["points"])
-
-
-def test_build_dashboard_widgets_includes_anomalies_across_requested_metric_types(conn):
-    values = [50.0] * 9 + [70.0]
-    readings = [_reading("resting_hr", d, v, "bpm") for d, v in zip(range(1, 11), values)]
-    repository.upsert_readings(conn, readings)
-
-    widgets = build_dashboard_widgets(conn, ["resting_hr"], as_of=date(2026, 1, 10))
-
-    assert len(widgets["anomalies"]) == 1
-    assert widgets["anomalies"][0].metric_type == "resting_hr"
-
-
-def test_build_dashboard_widgets_returns_empty_anomalies_for_empty_metric_list(conn):
-    widgets = build_dashboard_widgets(conn, [], as_of=date(2026, 1, 10))
-
-    assert widgets["trends"] == {}
-    assert widgets["anomalies"] == []
 
 
 def test_dashboard_route_requires_admin_login(client):

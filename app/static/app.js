@@ -346,122 +346,6 @@ function escapeHtml(value) {
   return div.innerHTML;
 }
 
-// Metric cards are always small; clicking one promotes its data into the
-// fixed detail panel (top-left, 2 cols x 2 rows -- see .metric-detail-panel),
-// rather than the card itself changing size/position. Only one card is
-// "active" (shown in the panel) at a time.
-let activeMetricCard = null;
-let selectedRangeDays = 7;
-const metricDetailTooltip = document.createElement("div");
-metricDetailTooltip.className = "chart-tooltip";
-
-function rangeLabel(days) {
-  return days === 365 ? "1-year average" : `${days}-day average`;
-}
-
-function selectMetricCard(card) {
-  if (activeMetricCard === card) return;
-  if (activeMetricCard) {
-    activeMetricCard.classList.remove("metric-card--active");
-    activeMetricCard.setAttribute("aria-pressed", "false");
-  }
-  card.classList.add("metric-card--active");
-  card.setAttribute("aria-pressed", "true");
-  activeMetricCard = card;
-
-  loadMetricDetail(card.dataset.metricType, card.dataset.metricLabel, card.querySelector(".metric-pill").innerHTML);
-}
-
-async function loadMetricDetail(metricType, label, iconHtml) {
-  const panel = document.getElementById("metric-detail-panel");
-  const iconEl = document.getElementById("metric-detail-panel-icon");
-  const labelEl = document.getElementById("metric-detail-panel-label");
-  const bodyEl = document.getElementById("metric-detail-panel-body");
-  if (!panel || !bodyEl) return;
-
-  iconEl.innerHTML = iconHtml;
-  labelEl.textContent = label;
-  bodyEl.classList.add("is-loading");
-
-  try {
-    const res = await fetch(`/api/metric-detail/${encodeURIComponent(metricType)}?days=${selectedRangeDays}`);
-    if (!res.ok) throw new Error(`status ${res.status}`);
-    const data = await res.json();
-
-    const isTimeMetric = metricType.startsWith("race_predictor");
-    const formatValue = isTimeMetric ? AthlyticsCharts.formatSeconds : AthlyticsCharts.formatValueDefault;
-    const realValues = data.points.map((p) => p.value).filter((v) => v !== null);
-    const average = realValues.length ? realValues.reduce((a, b) => a + b, 0) / realValues.length : null;
-
-    const header = document.createElement("div");
-    header.className = "metric-detail-header";
-    const valueLabel = average !== null ? formatValue(average) : "—";
-    // formatSeconds already encodes the unit as mm:ss -- don't also append
-    // the raw stored unit ("s"), which would read as "22:56 s".
-    const unitLabel = data.unit && !isTimeMetric ? ` <span class="metric-unit">${escapeHtml(data.unit)}</span>` : "";
-    header.innerHTML = `<span class="metric-detail-value">${valueLabel}${unitLabel}</span><span class="metric-detail-range">${escapeHtml(label)} &middot; ${rangeLabel(selectedRangeDays)}</span>`;
-
-    const chartContainer = document.createElement("div");
-    chartContainer.className = "metric-detail-chart";
-
-    bodyEl.innerHTML = "";
-    bodyEl.appendChild(header);
-    bodyEl.appendChild(chartContainer);
-    bodyEl.classList.remove("is-loading");
-
-    AthlyticsCharts.render(chartContainer, metricType, data.points, data.unit, metricDetailTooltip);
-  } catch (err) {
-    console.error("Failed to load metric detail:", err);
-    bodyEl.innerHTML = "<div class='chart-empty-state'>Couldn't load chart data.</div>";
-    bodyEl.classList.remove("is-loading");
-  }
-}
-
-function selectRange(days, toggleEl) {
-  if (days === selectedRangeDays) return;
-  selectedRangeDays = days;
-  toggleEl.querySelectorAll(".range-btn").forEach((btn) => {
-    btn.classList.toggle("is-active", Number(btn.dataset.days) === days);
-  });
-  if (activeMetricCard) {
-    loadMetricDetail(activeMetricCard.dataset.metricType, activeMetricCard.dataset.metricLabel, activeMetricCard.querySelector(".metric-pill").innerHTML);
-  }
-}
-
-function initMetricCards() {
-  const grid = document.getElementById("metrics-grid");
-  if (!grid) return;
-
-  document.body.appendChild(metricDetailTooltip);
-
-  grid.addEventListener("click", (evt) => {
-    const card = evt.target.closest(".metric-card");
-    if (card) selectMetricCard(card);
-  });
-
-  grid.addEventListener("keydown", (evt) => {
-    if (evt.key !== "Enter" && evt.key !== " ") return;
-    const card = evt.target.closest(".metric-card");
-    if (!card) return;
-    evt.preventDefault();
-    selectMetricCard(card);
-  });
-
-  const rangeToggle = document.getElementById("metric-detail-range-toggle");
-  if (rangeToggle) {
-    rangeToggle.addEventListener("click", (evt) => {
-      const btn = evt.target.closest(".range-btn");
-      if (btn) selectRange(Number(btn.dataset.days), rangeToggle);
-    });
-  }
-
-  // Default to Resting HR (the primary daily recovery signal) if present,
-  // otherwise the first metric card, so the panel isn't empty on load.
-  const cards = Array.from(grid.querySelectorAll(".metric-card"));
-  const defaultCard = cards.find((c) => c.dataset.metricType === "resting_hr") || cards[0];
-  if (defaultCard) selectMetricCard(defaultCard);
-}
-
 // Theme toggle in the user dropdown: applies instantly (matching base.html's
 // own bootstrap logic) and persists server-side via the existing
 // /settings/theme route, fire-and-forget, so it stays in sync next login.
@@ -597,7 +481,6 @@ document.addEventListener("DOMContentLoaded", () => {
     refreshSyncStatus();
     setInterval(refreshSyncStatus, 10000);
   }
-  initMetricCards();
   initThemeToggle();
   initProtectToggle();
   initSkinToggle();
