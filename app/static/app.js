@@ -477,6 +477,7 @@ function initThemeToggle() {
 
     document.documentElement.setAttribute("data-theme", value);
     localStorage.setItem("athlytics_theme", value);
+    window.syncThemeColor();
     group.querySelectorAll(".theme-toggle-btn").forEach((b) => {
       b.classList.toggle("is-active", b === btn);
     });
@@ -600,3 +601,17 @@ document.addEventListener("DOMContentLoaded", () => {
   hydrateLocalTimestamps();
 });
 
+// Installed on a phone's home screen there is no reload button, and reopening
+// the app shows the page as it was left. Reload the read-only pages after a while.
+const STALE_AFTER_MS = 5 * 60 * 1000;
+const REFRESHABLE_PATHS = ["/dashboard", "/activities", "/coach", "/training-plans"];
+let hiddenSince = null;
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") {
+    hiddenSince = Date.now();
+    return;
+  }
+  const isInstalled = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const isStale = hiddenSince !== null && Date.now() - hiddenSince > STALE_AFTER_MS;
+  if (isInstalled && isStale && REFRESHABLE_PATHS.includes(location.pathname)) location.reload();
+});

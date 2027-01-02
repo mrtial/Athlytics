@@ -5,6 +5,7 @@ For looking after an Athlytics install on Fly.io. If you haven't set one up yet,
 Run every command inside your `Athlytics` folder, where your `fly.toml` is. Replace `your-app-name` with your app's name. On Windows, use [WSL](https://learn.microsoft.com/windows/wsl/install).
 
 - [Connect your data sources](#connect-your-data-sources)
+- [Add it to your phone](#add-it-to-your-phone)
 - [Update to the latest version](#update-to-the-latest-version)
 - [Back up your data](#back-up-your-data)
 - [Check your costs](#check-your-costs)
@@ -28,6 +29,15 @@ Follow [Data Sources & Integrations](integrations.md), with these differences:
 - **Apple Health Shortcut:** use the `https://your-app-name.fly.dev` address. Your phone doesn't need to be on your home network.
 - **Garmin with two-step login:** enter the code on the dashboard when it asks. You don't need the `docker exec` command.
 - **Full history syncs:** use the **Full History Sync** button in the Garmin section of the Connections page. It appears once Garmin is connected, covers all your sources, and runs in the background. Claude can't start one on a hosted install, because it takes longer than a chat can wait.
+
+## Add it to your phone
+
+Athlytics can sit on your home screen and open full screen like an app. It opens on your training plan.
+
+- **iPhone:** open `https://your-app-name.fly.dev` in Safari, tap **Share**, then **Add to Home Screen**. If you see **Open as Web App**, leave it on.
+- **Android:** open it in Chrome, tap the **⋮** menu, then **Add to Home screen** or **Install app**.
+
+Log in once inside the new app, even if you're already logged in in the browser. You'll be asked again every 30 days. It needs an internet connection, and it updates itself when you update Athlytics.
 
 ## Update to the latest version
 
